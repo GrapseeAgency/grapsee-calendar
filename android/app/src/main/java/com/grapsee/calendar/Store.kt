@@ -1,0 +1,33 @@
+package com.grapsee.calendar
+
+import android.content.Context
+import android.util.AtomicFile
+import java.io.File
+import java.io.FileNotFoundException
+
+class Store(context: Context) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "calendar-v1.json"))
+
+    fun load(): List<Entry> {
+        val s =
+            try {
+                file.openRead().bufferedReader().use { it.readText() }
+            } catch (e: FileNotFoundException) {
+                if (file.baseFile.exists()) throw e
+                return emptyList()
+            }
+        return Codec.decode(s)
+    }
+
+    fun save(items: List<Entry>) {
+        val bytes = Codec.encode(items).toByteArray(Charsets.UTF_8)
+        val out = file.startWrite()
+        try {
+            out.write(bytes)
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+    }
+}

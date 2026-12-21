@@ -1,0 +1,37 @@
+name: Native Calendar checks
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calendar-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Validate source structure and CI reporting
+        run: |
+          python3 scripts/check-project.py
+          python3 scripts/ci/test_gate.py
+      - name: Build the Compose debug APK and run the Kotlin unit tests
+        shell: bash
+        run: bash scripts/ci/android.sh
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build and launch the app, then run core and UI tests on an iPhone simulator
+        shell: bash
+        run: bash scripts/ci/ios.sh

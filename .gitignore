@@ -1,0 +1,10 @@
+**/.gradle/
+**/build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+local.properties
+.swiftpm/
+.build/
+*.keystore
