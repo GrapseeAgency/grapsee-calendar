@@ -49,7 +49,7 @@ class CalendarDocumentExportTest {
         assertEquals(listOf(confirmed), dest.files())
         assertFalse(Files.exists(untouched))
         assertArrayEquals(approved, Files.readAllBytes(confirmed))
-        val lines = Files.readString(confirmed).split("\r\n")
+        val lines = Files.readAllBytes(confirmed).decodeToString(throwOnInvalidSequence = true).split("\r\n")
         assertEquals("BEGIN:VCALENDAR", lines.first())
         assertEquals(1, lines.count { it == "BEGIN:VEVENT" })
         assertTrue("SUMMARY:Synthetic library visit" in lines)
@@ -72,7 +72,7 @@ class CalendarDocumentExportTest {
         assertEquals(listOf(choice), dest.requests)
         assertEquals(listOf(choice), dest.files())
         assertArrayEquals(approved, Files.readAllBytes(choice))
-        assertTrue("\r\nDESCRIPTION:Fictional private notes\r\n" in Files.readString(choice))
+        assertTrue("\r\nDESCRIPTION:Fictional private notes\r\n" in Files.readAllBytes(choice).decodeToString(throwOnInvalidSequence = true))
     }
 
     @Test fun aRestoredDestinationWithoutBytesIsNotOpenedOrReportedAsSaved() {
