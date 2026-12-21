@@ -494,24 +494,27 @@ private fun EventExportPanel(event: Entry, enabled: Boolean) {
     ) { destination ->
         val export = pending
         pending = null
-        if (destination != null && export != null) {
-            writing = true
-            scope.launch {
-                status = try {
-                    withContext(Dispatchers.IO) {
-                        if (destination.scheme != "content") throw IOException()
-                        val stream = context.contentResolver.openOutputStream(destination, "w")
-                            ?: throw IOException()
-                        stream.use { it.write(export) }
+        writing = true
+        scope.launch {
+            status = try {
+                val result = withContext(Dispatchers.IO) {
+                    writeCalendarDocument(destination, export) { selected ->
+                        if (selected.scheme != "content") throw IOException()
+                        context.contentResolver.openOutputStream(selected, "w")
                     }
-                    "Event file saved."
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    "Could not write the event file. Choose another location and try again."
-                } finally {
-                    writing = false
                 }
+                when (result) {
+                    CalendarDocumentResult.CANCELLED -> null
+                    CalendarDocumentResult.NO_SNAPSHOT ->
+                        "This export was interrupted. Tap Save .ics file again."
+                    CalendarDocumentResult.SAVED -> "Event file saved."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "Could not finish writing the event file. Check the selected folder before trying again."
+            } finally {
+                writing = false
             }
         }
     }

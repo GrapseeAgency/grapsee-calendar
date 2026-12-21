@@ -23,3 +23,7 @@ The `CalendarJourneyUITests` target starts in February 2032 and uses invented en
 The app only accepts a UUID test namespace in Debug builds on the simulator. Each namespace writes to a sibling of the normal storage directory. Reusing its UUID reopens just that fixture; a new UUID starts empty. Release builds and physical devices do not have this override.
 
 The automated journeys do not cover saving through the system file picker, timed pickers, VoiceOver, switching time zones, or physical devices. The manual checklist above still applies. See [how to run the UI test target](BUILD.md#run-the-calendar-ui-journeys-on-iphone-simulator).
+
+## Android document-result tests
+
+`CalendarDocumentExportTest` uses the same result writer as the Android activity callback, with an isolated fake document provider. It checks that a cancelled choice or a result without a pending snapshot opens no file, an accepted choice writes exactly the selected event, and a provider failure cannot be reported as a save. This does not exercise Android's actual system picker, so keep the local-device picker check above.
