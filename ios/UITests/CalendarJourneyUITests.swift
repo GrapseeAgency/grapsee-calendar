@@ -70,6 +70,45 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
+  func testSavedEventExportRequiresExplicitNoteOptIn() {
+    continueAfterFailure = false
+    let app = launch(UUID())
+    let savedTitle = "Sample export event"
+    newEvent(in: app)
+    XCTAssertFalse(app.buttons["calendar.export"].exists)
+    enterTitle(savedTitle, in: app)
+    let notes = app.descendants(matching: .any).matching(identifier: "calendar.notes").firstMatch
+    for _ in 0..<3 where !notes.isHittable { app.swipeUp() }
+    XCTAssertTrue(notes.isHittable)
+    notes.tap()
+    notes.typeText("A fictional private note")
+    app.buttons["calendar.save"].tap()
+    let savedRow = row(savedTitle, in: app)
+    XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
+
+    savedRow.tap()
+    let toggle = app.switches["calendar.export.notes"]
+    for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
+    XCTAssertTrue(toggle.isHittable)
+    XCTAssertEqual(toggle.value as? String, "0")
+    let disclosure = app.staticTexts["calendar.export.disclosure"]
+    XCTAssertTrue(disclosure.waitForExistence(timeout: 4))
+    XCTAssertEqual(disclosure.label, "Saved notes are not included.")
+    XCTAssertTrue(app.staticTexts["calendar.export.preview"].label.contains(savedTitle))
+    toggle.tap()
+    XCTAssertEqual(toggle.value as? String, "1")
+    XCTAssertEqual(disclosure.label, "The full saved notes will be included in this file.")
+    // Do not open a destination or export actual data from the UI test.
+    app.buttons["calendar.cancel"].tap()
+    XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
+    savedRow.tap()
+    for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
+    XCTAssertTrue(toggle.isHittable)
+    XCTAssertEqual(toggle.value as? String, "0")
+    XCTAssertEqual(disclosure.label, "Saved notes are not included.")
+  }
+
+  @MainActor
   private func launch(_ token: UUID) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString

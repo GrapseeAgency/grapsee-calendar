@@ -1,10 +1,13 @@
 package com.grapsee.calendar
 
 import android.app.DatePickerDialog
+import android.content.ActivityNotFoundException
 import android.app.TimePickerDialog
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -26,10 +30,12 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import java.io.IOException
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -461,6 +467,7 @@ private fun EventEditor(
                 ) {
                     Text(if (busy) "Saving…" else "Save event")
                 }
+                if (event != null) EventExportPanel(event, enabled = !busy)
                 Row {
                     TextButton(enabled = !busy, onClick = cancel) { Text("Cancel") }
                     if (event != null)
@@ -468,5 +475,102 @@ private fun EventEditor(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EventExportPanel(event: Entry, enabled: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Retain only this selected snapshot while the system picker is open, including rotation.
+    var pending by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var writing by remember { mutableStateOf(false) }
+    var includeNotes by remember(event.id) { mutableStateOf(false) }
+    val canExport = enabled && pending == null && !writing
+    val hasNotes = event.notes.isNotEmpty()
+    var status by rememberSaveable { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/calendar"),
+    ) { destination ->
+        val export = pending
+        pending = null
+        if (destination != null && export != null) {
+            writing = true
+            scope.launch {
+                status = try {
+                    withContext(Dispatchers.IO) {
+                        if (destination.scheme != "content") throw IOException()
+                        val stream = context.contentResolver.openOutputStream(destination, "w")
+                            ?: throw IOException()
+                        stream.use { it.write(export) }
+                    }
+                    "Event file saved."
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "Could not write the event file. Choose another location and try again."
+                } finally {
+                    writing = false
+                }
+            }
+        }
+    }
+    Text("Export saved event", style = MaterialTheme.typography.titleMedium)
+    Text(event.title, style = MaterialTheme.typography.bodyMedium)
+    Text(
+        dayLabel.format(event.day) + " · " +
+            (event.start?.let { clock(it) + " – " + clock(requireNotNull(event.end)) } ?: "All day"),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Text(
+        "The file includes this saved title, date, time (if set), local event ID and export time. " +
+            "Unsaved edits are never included.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (hasNotes) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(
+                    value = includeNotes,
+                    enabled = canExport,
+                    role = Role.Checkbox,
+                    onValueChange = { includeNotes = it },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = includeNotes, onCheckedChange = null, enabled = canExport)
+            Text("Include saved notes")
+        }
+    }
+    Text(
+        when {
+            !hasNotes -> "This event has no saved notes."
+            includeNotes -> "The full saved notes will be included in this file."
+            else -> "Saved notes are not included."
+        },
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedButton(
+        enabled = canExport,
+        onClick = {
+            status = null
+            val exportNotes = hasNotes && includeNotes
+            includeNotes = false
+            try {
+                pending = CalendarExport.bytes(event, includeNotes = exportNotes)
+                launcher.launch("grapsee-event.ics")
+            } catch (_: ActivityNotFoundException) {
+                pending = null
+                status = "This device has no file picker for calendar files."
+            } catch (_: IllegalArgumentException) {
+                pending = null
+                status = "Could not prepare the saved event for export."
+            }
+        },
+    ) {
+        Text("Save .ics file")
+    }
+    status?.let {
+        Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

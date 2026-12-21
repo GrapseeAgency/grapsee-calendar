@@ -11,13 +11,15 @@ Use a fresh simulator or disposable profile. All examples here are synthetic.
 7. Review dark mode, large text, TalkBack/VoiceOver day labels, small portrait screens, keyboard navigation where supported, and airplane mode. Include an Android and iPhone physical-device pass before recommending a release.
 8. In a disposable development sandbox only, substitute a corrupt file or future schema version and reopen. Expect an error and no write. Restore from synthetic fixtures, not actual personal data.
 
+9. Use a synthetic saved event that has notes. Check the saved title, date and time preview. Choose **Save .ics file** and cancel the picker without changing the event. Save a copy to a local folder with **Include saved notes** off: inspect it in a calendar file reader and confirm there is no description. Opt in before saving a second copy; verify it includes the full saved notes and that the option is off again for the next export. Only the selected saved event should appear. An all-day event ends at the start of the next day; timed values stay at the saved wall-clock time even after a time-zone change. Try unsaved edits and a file-write failure: the draft must not export, and a failed export must not change the saved event. A new, unsaved event must not offer export.
+
 See [verification evidence](VERIFICATION.md) for what ran. This checklist alone is not a test result.
 
 
 ## Automated iPhone journeys
 
-The `CalendarJourneyUITests` target starts in February 2032 and uses invented entries. One journey adds an all-day event, edits its title, cancels a subsequent edit, reopens the app, cancels deletion, confirms deletion and relaunches to ensure the event stays gone. The other checks that blank titles stay in the editor and that a second test store does not see the first store's saved entry.
+The `CalendarJourneyUITests` target starts in February 2032 and uses invented entries. One journey adds an all-day event, edits its title, cancels a subsequent edit, reopens the app, cancels deletion, confirms deletion and relaunches to ensure the event stays gone. Another checks that blank titles stay in the editor and that a second test store does not see the first store's saved entry. A third checks the saved event export preview and that note inclusion is opt-in and resets after closing the editor, without opening the file picker.
 
 The app only accepts a UUID test namespace in Debug builds on the simulator. Each namespace writes to a sibling of the normal storage directory. Reusing its UUID reopens just that fixture; a new UUID starts empty. Release builds and physical devices do not have this override.
 
-The two automated journeys do not cover timed pickers, VoiceOver, switching time zones, or physical devices. The manual checklist above still applies. See [how to run the UI test target](BUILD.md#run-the-calendar-ui-journeys-on-iphone-simulator).
+The automated journeys do not cover saving through the system file picker, timed pickers, VoiceOver, switching time zones, or physical devices. The manual checklist above still applies. See [how to run the UI test target](BUILD.md#run-the-calendar-ui-journeys-on-iphone-simulator).

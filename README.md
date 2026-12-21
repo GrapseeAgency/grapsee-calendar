@@ -10,6 +10,8 @@ This repository contains two native review builds in source form: an Android app
 2. Choose **New event**, add a title, and tap **Save**. Leave **All day** on for a birthday or deadline. Turn it off to add start and end times for one date.
 3. Tap any entry to edit it. Deleting asks for confirmation. Switch to **Agenda** to see the current month's entries grouped by their visible date labels. **Today** returns you to the current local date.
 
+4. To take one plan with you, open a saved event and review **Export saved event**. Saved notes stay out unless you turn on **Include saved notes** for that file. Choose **Save .ics file** and pick where to save it. Open or attach the file yourself in an app that accepts calendar files.
+
 New calendars start empty; the app never seeds your calendar with sample commitments.
 
 ## Review and build

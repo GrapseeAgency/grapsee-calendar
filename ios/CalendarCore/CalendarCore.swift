@@ -125,3 +125,74 @@ struct EventFile {
     #endif
   }
 }
+
+/** One saved event represented as a floating RFC 5545 calendar file. */
+enum CalendarExport {
+  static func bytes(
+    _ event: PlanEvent, includeNotes: Bool = false, exportedAt: Date = Date()
+  ) throws -> Data {
+    let e = try event.checked()
+    let day = e.day.replacingOccurrences(of: "-", with: "")
+    let timestamp = DateFormatter()
+    timestamp.locale = Locale(identifier: "en_US_POSIX")
+    timestamp.calendar = Days.calendar
+    timestamp.timeZone = Days.utc
+    timestamp.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+    var lines = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Grapsee//Calendar//EN",
+      "BEGIN:VEVENT", "UID:" + e.id.uuidString.lowercased(),
+      "DTSTAMP:" + timestamp.string(from: exportedAt),
+    ]
+    if let start = e.start, let end = e.end {
+      lines += ["DTSTART:" + localTime(day, start), "DTEND:" + localTime(day, end)]
+    } else {
+      guard let date = Days.date(e.day),
+        let next = Days.calendar.date(byAdding: .day, value: 1, to: date)
+      else { throw Problem("Could not export the event date.") }
+      let nextDay = Days.key(next).replacingOccurrences(of: "-", with: "")
+      lines += ["DTSTART;VALUE=DATE:" + day, "DTEND;VALUE=DATE:" + nextDay]
+    }
+    lines.append("SUMMARY:" + escape(e.title))
+    if includeNotes && !e.notes.isEmpty { lines.append("DESCRIPTION:" + escape(e.notes)) }
+    lines += ["END:VEVENT", "END:VCALENDAR"]
+    return Data(lines.map(fold).joined().utf8)
+  }
+
+  private static func localTime(_ day: String, _ minutes: Int) -> String {
+    func pair(_ n: Int) -> String { (n < 10 ? "0" : "") + String(n) }
+    return day + "T" + pair(minutes / 60) + pair(minutes % 60) + "00"
+  }
+
+  private static func escape(_ value: String) -> String {
+    let normalized = value.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    var result = ""
+    for scalar in normalized.unicodeScalars {
+      switch scalar.value {
+      case 10: result += "\\n"
+      case 44, 59, 92:
+        result += "\\"
+        result.unicodeScalars.append(scalar)
+      case 9: result += "\t"
+      case 0...31, 127: result += "\u{FFFD}"
+      default: result.unicodeScalars.append(scalar)
+      }
+    }
+    return result
+  }
+
+  private static func fold(_ line: String) -> String {
+    var result = ""
+    var count = 0
+    for scalar in line.unicodeScalars {
+      let width = String(scalar).utf8.count
+      if count + width > 75 {
+        result += "\r\n "
+        count = 1
+      }
+      result.unicodeScalars.append(scalar)
+      count += width
+    }
+    return result + "\r\n"
+  }
+}

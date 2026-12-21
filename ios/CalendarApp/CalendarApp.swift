@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -196,6 +197,23 @@ struct CalendarHome: View {
     }.padding(6).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
   }
 }
+private struct EventCalendarDocument: FileDocument {
+  static let contentType: UTType = UTType(filenameExtension: "ics") ?? .calendarEvent
+  static var readableContentTypes: [UTType] { [contentType] }
+
+  let bytes: Data
+  init(bytes: Data) { self.bytes = bytes }
+  init(configuration: ReadConfiguration) throws {
+    guard let contents = configuration.file.regularFileContents else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    bytes = contents
+  }
+
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: bytes)
+  }
+}
 private struct Editor: View {
   let item: EditItem
   @ObservedObject var book: Book
@@ -209,6 +227,10 @@ private struct Editor: View {
   @State private var end: Date
   @State private var confirm = false
   @State private var warning: String?
+  @State private var exporting = false
+  @State private var includeExportNotes = false
+  @State private var exportDocument: EventCalendarDocument?
+  @State private var exportStatus: String?
   init(item: EditItem, book: Book, finish: @escaping (Date) -> Void) {
     self.item = item
     self.book = book
@@ -241,11 +263,45 @@ private struct Editor: View {
         }
         Section("Notes") {
           TextField("Optional notes", text: $notes, axis: .vertical).lineLimit(2...8)
+            .accessibilityIdentifier("calendar.notes")
         }
         if let warning {
           Section { Text(warning).foregroundStyle(.red).accessibilityIdentifier("calendar.error") }
         }
-        if item.existing != nil {
+        if let saved = item.existing {
+          Section("Export saved event") {
+            let dateLabel = Days.display(item.day, "EEEE MMMM d yyyy")
+            let timeLabel = saved.start.map { Days.clock($0) + " – " + Days.clock(saved.end!) } ?? "All day"
+            Text(saved.title + " • " + dateLabel + " • " + timeLabel)
+              .accessibilityIdentifier("calendar.export.preview")
+            Text(
+              "The file includes this saved title, date, time (if set), local event ID and export time. "
+              + "Unsaved edits are never included."
+            ).font(.footnote).foregroundStyle(.secondary)
+            if !saved.notes.isEmpty {
+              Toggle("Include saved notes", isOn: $includeExportNotes)
+                .accessibilityIdentifier("calendar.export.notes")
+            }
+            Text(
+              saved.notes.isEmpty ? "This event has no saved notes."
+                : includeExportNotes ? "The full saved notes will be included in this file."
+                : "Saved notes are not included."
+            ).font(.footnote).foregroundStyle(.secondary)
+              .accessibilityIdentifier("calendar.export.disclosure")
+            Button("Save .ics file") {
+              exportStatus = nil
+              let exportNotes = !saved.notes.isEmpty && includeExportNotes
+              includeExportNotes = false
+              do {
+                let bytes = try CalendarExport.bytes(saved, includeNotes: exportNotes)
+                exportDocument = EventCalendarDocument(bytes: bytes)
+                exporting = true
+              } catch {
+                exportStatus = "Could not prepare the saved event for export."
+              }
+            }.accessibilityIdentifier("calendar.export")
+            if let exportStatus { Text(exportStatus).font(.footnote) }
+          }
           Section {
             Button("Delete event", role: .destructive) { confirm = true }
               .accessibilityIdentifier("calendar.delete.request")
@@ -272,7 +328,18 @@ private struct Editor: View {
         }
         Button("Keep event", role: .cancel) {}
       }
-    }.environment(\.calendar, Days.calendar).environment(\.timeZone, Days.utc)
+    }
+    .fileExporter(
+      isPresented: $exporting, document: exportDocument,
+      contentType: EventCalendarDocument.contentType, defaultFilename: "grapsee-event.ics"
+    ) { result in
+      exportDocument = nil
+      switch result {
+      case .success: exportStatus = "Event file saved."
+      case .failure: exportStatus = "Could not write the event file. Choose another location and try again."
+      }
+    }
+    .environment(\.calendar, Days.calendar).environment(\.timeZone, Days.utc)
   }
   private func save() {
     do {
