@@ -279,7 +279,16 @@ private struct Editor: View {
               + "Unsaved edits are never included."
             ).font(.footnote).foregroundStyle(.secondary)
             if !saved.notes.isEmpty {
-              Toggle("Include saved notes", isOn: $includeExportNotes)
+              Button {
+                includeExportNotes.toggle()
+              } label: {
+                Label(
+                  includeExportNotes ? "Leave saved notes out" : "Include saved notes",
+                  systemImage: includeExportNotes ? "checkmark.square.fill" : "square"
+                ).frame(maxWidth: .infinity, alignment: .leading)
+                  .contentShape(Rectangle())
+              }.buttonStyle(.plain)
+                .accessibilityValue(includeExportNotes ? "Included" : "Not included")
                 .accessibilityIdentifier("calendar.export.notes")
             }
             Text(

@@ -87,25 +87,34 @@ final class CalendarJourneyUITests: XCTestCase {
     XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
 
     savedRow.tap()
-    let toggle = app.switches["calendar.export.notes"]
-    for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
-    XCTAssertTrue(toggle.isHittable)
-    XCTAssertEqual(toggle.value as? String, "0")
+    let notesChoice = app.buttons["calendar.export.notes"]
     let disclosure = app.staticTexts["calendar.export.disclosure"]
-    XCTAssertTrue(disclosure.waitForExistence(timeout: 4))
-    XCTAssertEqual(disclosure.label, "Saved notes are not included.")
+    func assertDisclosure(_ expected: String) {
+      let label = NSPredicate(format: "exists == true AND label == %@", expected)
+      let choice = XCTNSPredicateExpectation(predicate: label, object: disclosure)
+      XCTAssertEqual(XCTWaiter.wait(for: [choice], timeout: 6), .completed)
+    }
+    for _ in 0..<4 where !notesChoice.isHittable { app.swipeUp() }
+    XCTAssertTrue(notesChoice.isHittable)
+    XCTAssertEqual(notesChoice.label, "Include saved notes")
+    assertDisclosure("Saved notes are not included.")
     XCTAssertTrue(app.staticTexts["calendar.export.preview"].label.contains(savedTitle))
-    toggle.tap()
-    XCTAssertEqual(toggle.value as? String, "1")
-    XCTAssertEqual(disclosure.label, "The full saved notes will be included in this file.")
+    notesChoice.tap()
+    assertDisclosure("The full saved notes will be included in this file.")
+    XCTAssertEqual(notesChoice.label, "Leave saved notes out")
+    notesChoice.tap()
+    assertDisclosure("Saved notes are not included.")
+    XCTAssertEqual(notesChoice.label, "Include saved notes")
+    notesChoice.tap()
+    assertDisclosure("The full saved notes will be included in this file.")
     // Do not open a destination or export actual data from the UI test.
     app.buttons["calendar.cancel"].tap()
     XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
     savedRow.tap()
-    for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
-    XCTAssertTrue(toggle.isHittable)
-    XCTAssertEqual(toggle.value as? String, "0")
-    XCTAssertEqual(disclosure.label, "Saved notes are not included.")
+    for _ in 0..<4 where !notesChoice.isHittable { app.swipeUp() }
+    XCTAssertTrue(notesChoice.isHittable)
+    XCTAssertEqual(notesChoice.label, "Include saved notes")
+    assertDisclosure("Saved notes are not included.")
   }
 
   @MainActor
