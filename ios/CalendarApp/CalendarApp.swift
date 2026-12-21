@@ -36,7 +36,7 @@ struct GrapseeCalendarApp: App {
       error = nil
     } catch {
       ready = false
-      error = "Your calendar could not be opened. Your saved file has not been replaced."
+      self.error = "Your calendar could not be opened. Your saved file has not been replaced."
     }
   }
   func commit(_ next: [PlanEvent]) -> Bool {
