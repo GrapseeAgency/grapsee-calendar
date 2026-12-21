@@ -1,6 +1,19 @@
 # Verification record
 
-Engineering preview, December 2026. These are **source and headless model tests**, not evidence of an installed, signed or store-ready application. Tests used synthetic events only.
+## Hosted validation — December 21, 2026
+
+[GitHub Actions run `50724913319`](https://github.com/GrapseeAgency/grapsee-calendar/actions/runs/50724913319) passed both jobs on [source commit `a3f549328e1b66c2eb42dceaa9ef727763fc466c`](https://github.com/GrapseeAgency/grapsee-calendar/commit/a3f549328e1b66c2eb42dceaa9ef727763fc466c). This records that specific tested revision, not a claim about later commits.
+
+| Gate | Observed result |
+| --- | --- |
+| [Android build and JVM tests](https://github.com/GrapseeAgency/grapsee-calendar/actions/runs/50724913319/job/156525435242) | `:app:assembleDebug` built the debug APK and CI checked its manifest and DEX entries. All 18 distinct JVM test cases passed. The APK was not launched on an emulator. |
+| [iOS simulator build and tests](https://github.com/GrapseeAgency/grapsee-calendar/actions/runs/50724913319/job/156525435027) | The SwiftUI app built for iPhone Simulator. All 8 Swift package tests and 2 synthetic XCUITest journeys passed: blank-title validation and fixture isolation; and event creation, editing, cancellation, deletion and relaunch. |
+
+No physical device was tested. The run published no downloadable artifact and did not produce a signed release or submit either app to a store.
+
+## Historical Linux review — December 2026
+
+This earlier review covered **source and headless model tests** only. Its build and simulator limitations describe the Linux environment, not the later hosted run above. Tests used synthetic events only.
 
 | Gate | Observed result and boundary |
 | --- | --- |
@@ -12,7 +25,6 @@ Engineering preview, December 2026. These are **source and headless model tests*
 | iOS build environment | Linux did not provide Xcode, a simulator or an iOS SDK. **No iOS application binary was compiled, launched or signed.** |
 | Interaction quality | Source includes month/agenda navigation, local persistence, delete confirmation and accessibility labels. Device accessibility, native pickers, rotation/large text, lock/restore and visual behavior are **unverified** until the device checklist runs. |
 
-Run `swift test` inside `ios` for the Foundation suite. On a configured Android development host, `:app:testDebugUnitTest` discovers both JUnit classes. For native compilation, see [Build](BUILD.md); for the device acceptance script, see [Review](REVIEW.md). No hosted CI outcome or production availability is implied.
+Run `swift test` inside `ios` for the Foundation suite. On a configured Android development host, `:app:testDebugUnitTest` discovers both JUnit classes. For native compilation, see [Build](BUILD.md); for the device acceptance script, see [Review](REVIEW.md).
 
-
-The later iOS UI acceptance addendum adds two synthetic XCUITest journeys and makes their simulator results a separate gate. The source, scheme and gate are locally checkable, but neither native journey has run in the Linux review environment. An iPhone Simulator run on the exact candidate commit is still required.
+The iOS UI acceptance addendum introduced two synthetic XCUITest journeys as a separate simulator gate. The source, scheme and gate could be checked on Linux, but the journeys themselves could not run there; the later hosted result is recorded above.
