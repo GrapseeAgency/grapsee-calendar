@@ -27,3 +27,5 @@ The automated journeys do not cover saving through the system file picker, timed
 ## Android document-result tests
 
 `CalendarDocumentExportTest` uses the same result writer as the Android activity callback, with an isolated fake document provider. It checks that a cancelled choice or a result without a pending snapshot opens no file, an accepted choice writes exactly the selected event, and a provider failure cannot be reported as a save. This does not exercise Android's actual system picker, so keep the local-device picker check above.
+
+With a synthetic event and a slow local document provider, confirm a destination and close only the event editor. The write should finish while Calendar stays open, and Calendar should show whether it succeeded. Ending the Calendar screen cancels work that has not started; the app does not retry it in the background. `CalendarDocumentScopeTest` covers the queued-write boundary with isolated JVM fixtures, not the real picker.

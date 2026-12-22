@@ -3,7 +3,9 @@ package com.grapsee.calendar
 import android.app.DatePickerDialog
 import android.content.ActivityNotFoundException
 import android.app.TimePickerDialog
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -35,7 +37,6 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,6 +77,7 @@ private fun CalendarScreen() {
     var data by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var exportWriting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var dayKey by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
@@ -94,6 +96,35 @@ private fun CalendarScreen() {
             .onFailure {
                 error = "Could not open your calendar. Your saved file has not been replaced."
             }
+    }
+    fun acceptExport(destination: Uri?, snapshot: ByteArray?) {
+        if (exportWriting) return
+        exportWriting = true
+        // The calendar owns an accepted file write, even if the editor is dismissed.
+        val appContext = ctx.applicationContext
+        launchCalendarDocumentWrite(
+            scope, Dispatchers.IO, destination, snapshot,
+            open = { selected ->
+                if (selected.scheme != "content") throw IOException()
+                appContext.contentResolver.openOutputStream(selected, "w")
+            },
+        ) { result ->
+            exportWriting = false
+            val message = result.fold(
+                onSuccess = {
+                    when (it) {
+                        CalendarDocumentResult.CANCELLED -> null
+                        CalendarDocumentResult.NO_SNAPSHOT ->
+                            "This export was interrupted. Tap Save .ics file again."
+                        CalendarDocumentResult.SAVED -> "Event file saved."
+                    }
+                },
+                onFailure = {
+                    "Could not finish writing the event file. Check the selected folder before trying again."
+                },
+            )
+            if (message != null) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
     }
     fun persist(next: List<Entry>, then: () -> Unit) {
         if (!ready || busy) return
@@ -246,6 +277,8 @@ private fun CalendarScreen() {
                         }
                     },
                     { removing = event?.id },
+                    exportWriting = exportWriting,
+                    onDocumentChosen = ::acceptExport,
                 )
             }
     }
@@ -374,6 +407,8 @@ private fun EventEditor(
     cancel: () -> Unit,
     save: (Entry) -> Unit,
     delete: () -> Unit,
+    exportWriting: Boolean,
+    onDocumentChosen: (Uri?, ByteArray?) -> Unit,
 ) {
     val ctx = LocalContext.current
     var title by rememberSaveable { mutableStateOf(event?.title ?: "") }
@@ -467,7 +502,10 @@ private fun EventEditor(
                 ) {
                     Text(if (busy) "Saving…" else "Save event")
                 }
-                if (event != null) EventExportPanel(event, enabled = !busy)
+                if (event != null)
+                    EventExportPanel(
+                        event, enabled = !busy && !exportWriting, onDocumentChosen = onDocumentChosen,
+                    )
                 Row {
                     TextButton(enabled = !busy, onClick = cancel) { Text("Cancel") }
                     if (event != null)
@@ -479,14 +517,15 @@ private fun EventEditor(
 }
 
 @Composable
-private fun EventExportPanel(event: Entry, enabled: Boolean) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+private fun EventExportPanel(
+    event: Entry,
+    enabled: Boolean,
+    onDocumentChosen: (Uri?, ByteArray?) -> Unit,
+) {
     // Retain only this selected snapshot while the system picker is open, including rotation.
     var pending by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var writing by remember { mutableStateOf(false) }
     var includeNotes by remember(event.id) { mutableStateOf(false) }
-    val canExport = enabled && pending == null && !writing
+    val canExport = enabled && pending == null
     val hasNotes = event.notes.isNotEmpty()
     var status by rememberSaveable { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(
@@ -494,29 +533,7 @@ private fun EventExportPanel(event: Entry, enabled: Boolean) {
     ) { destination ->
         val export = pending
         pending = null
-        writing = true
-        scope.launch {
-            status = try {
-                val result = withContext(Dispatchers.IO) {
-                    writeCalendarDocument(destination, export) { selected ->
-                        if (selected.scheme != "content") throw IOException()
-                        context.contentResolver.openOutputStream(selected, "w")
-                    }
-                }
-                when (result) {
-                    CalendarDocumentResult.CANCELLED -> null
-                    CalendarDocumentResult.NO_SNAPSHOT ->
-                        "This export was interrupted. Tap Save .ics file again."
-                    CalendarDocumentResult.SAVED -> "Event file saved."
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                "Could not finish writing the event file. Check the selected folder before trying again."
-            } finally {
-                writing = false
-            }
-        }
+        onDocumentChosen(destination, export)
     }
     Text("Export saved event", style = MaterialTheme.typography.titleMedium)
     Text(event.title, style = MaterialTheme.typography.bodyMedium)
