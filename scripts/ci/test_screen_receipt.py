@@ -41,6 +41,23 @@ class CaptureGateTests(unittest.TestCase):
             export_ios(folder, folder/'actual.png', 'agenda')
             self.assertEqual(dimensions(folder/'actual.png'), (2,3))
 
+    def test_independent_timeline_and_year_ids(self):
+        targets = {
+            'day': 'testDayTimelineScreenshot',
+            'three-day': 'testThreeDayTimelineScreenshot',
+            'week': 'testWeekTimelineScreenshot',
+            'year': 'testYearOverviewScreenshot',
+        }
+        def node(method, status):
+            return dict(nodeType='Test Case', nodeIdentifier=f'CalendarJourneyUITests/{method}()', result=status)
+        tree = {'testNodes':[node(method, 'Passed') for method in targets.values()] +
+                              [node('testTimetableNavigationAndTimedCreation', 'Failed')]}
+        for screen, method in targets.items():
+            with self.subTest(screen=screen):
+                self.assertEqual(test_id(tree, screen), node(method, 'Passed')['nodeIdentifier'])
+                with self.assertRaises(ValueError):
+                    test_id({'testNodes':[node(method, 'Failed')]}, screen)
+
     def test_png(self):
         with tempfile.TemporaryDirectory() as t:
             p = Path(t)/'x'

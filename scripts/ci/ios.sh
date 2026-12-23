@@ -63,14 +63,14 @@ export_capture() {
   python3 "$root/scripts/ci/screen_receipt.py" ios-attachment "$temp/attachments-$screen" "$png" --screen "$screen" || return 1
   python3 "$root/scripts/ci/screen_receipt.py" receipt "$png" --platform ios --device "$device" --screen "$screen" || return 1
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    printf '%s_png_ready=true\n' "$screen" >> "$GITHUB_OUTPUT"
+    printf '%s_png_ready=true\n' "${screen//-/_}" >> "$GITHUB_OUTPUT"
   fi
 }
 
 # A passing, independently asserted image can be kept even if an unrelated
 # interaction or the other capture fails. Failed captures keep the full job red.
 capture_status=0
-for screen in home agenda; do
+for screen in home agenda day three-day week year; do
   export_capture "$screen" || capture_status=1
 done
 xcrun xcresulttool get test-results summary --path "$temp/ui.xcresult" >"$temp/ui-summary.json"

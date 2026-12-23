@@ -96,3 +96,43 @@ jobs:
             ${{ runner.temp }}/calendar-visual/ios-agenda.json
           if-no-files-found: error
           retention-days: 5
+      - name: Keep the passing synthetic iPhone Day capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.day_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-day-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-day.png
+            ${{ runner.temp }}/calendar-visual/ios-day.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone 3-Day capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.three_day_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-three-day-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-three-day.png
+            ${{ runner.temp }}/calendar-visual/ios-three-day.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Week capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.week_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-week-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-week.png
+            ${{ runner.temp }}/calendar-visual/ios-week.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Year capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.year_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-year-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-year.png
+            ${{ runner.temp }}/calendar-visual/ios-year.json
+          if-no-files-found: error
+          retention-days: 5

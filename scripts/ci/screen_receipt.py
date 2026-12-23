@@ -34,10 +34,19 @@ def dimensions(path):
         raise ValueError('Missing or wrong orientation capture')
     return dim
 
+SCREEN_TESTS = {
+    'home': 'testCalendarHomeScreenshot',
+    'agenda': 'testCalendarAgendaScreenshot',
+    'day': 'testDayTimelineScreenshot',
+    'three-day': 'testThreeDayTimelineScreenshot',
+    'week': 'testWeekTimelineScreenshot',
+    'year': 'testYearOverviewScreenshot',
+}
+
+
 def test_id(tree, screen='home'):
     """Read the test's real identifier rather than guessing a toolchain-specific prefix."""
-    names = {'home': 'testCalendarHomeScreenshot', 'agenda': 'testCalendarAgendaScreenshot'}
-    expected = 'CalendarJourneyUITests/' + names[screen]
+    expected = 'CalendarJourneyUITests/' + SCREEN_TESTS[screen]
     found = []
     def visit(node):
         if not isinstance(node, dict):
@@ -76,15 +85,15 @@ def main():
     e = commands.add_parser('ios-attachment')
     e.add_argument('directory', type=Path)
     e.add_argument('destination', type=Path)
-    e.add_argument('--screen', choices=('home','agenda'), default='home')
+    e.add_argument('--screen', choices=tuple(SCREEN_TESTS), default='home')
     i = commands.add_parser('ios-test-id')
     i.add_argument('tree', type=Path)
-    i.add_argument('--screen', choices=('home','agenda'), default='home')
+    i.add_argument('--screen', choices=tuple(SCREEN_TESTS), default='home')
     r = commands.add_parser('receipt')
     r.add_argument('capture', type=Path)
     r.add_argument('--platform', choices=('android','ios'), required=True)
     r.add_argument('--device', required=True)
-    r.add_argument('--screen', choices=('home','agenda','day','three-day','week','year'), default='home')
+    r.add_argument('--screen', choices=tuple(SCREEN_TESTS), default='home')
     r.add_argument('--expected', help='Exact physical pixel dimensions, if configured')
     args = parser.parse_args()
     if args.mode == 'ios-test-id':

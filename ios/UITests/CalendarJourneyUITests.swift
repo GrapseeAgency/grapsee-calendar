@@ -309,6 +309,117 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
+  func testDayTimelineScreenshot() {
+    continueAfterFailure = false
+    let app = launchTimetable(mode: "Day")
+    XCTAssertTrue(timelineEvent("Morning Review & Plan", in: app).waitForExistence(timeout: 8))
+    XCTAssertTrue(timelineEvent("Reading Hour: Color and Typography", in: app).isHittable)
+    XCTAssertTrue(app.buttons.matching(identifier: "calendar.timeline.all-day").firstMatch.isHittable)
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    captureTimeline("calendar-day-reference-ios")
+  }
+
+  @MainActor
+  func testThreeDayTimelineScreenshot() {
+    continueAfterFailure = false
+    let app = launchTimetable(mode: "3-Day")
+    XCTAssertTrue(app.buttons["calendar.timeline.day.2027-01-14"].waitForExistence(timeout: 8))
+    XCTAssertTrue(timelineEvent("Weekly Build Review", in: app).waitForExistence(timeout: 8))
+    XCTAssertTrue(timelineEvent("Demo Rehearsal", in: app).isHittable)
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    captureTimeline("calendar-three-day-reference-ios")
+  }
+
+  @MainActor
+  func testWeekTimelineScreenshot() {
+    continueAfterFailure = false
+    let app = launchTimetable(mode: "Week")
+    XCTAssertTrue(app.buttons["calendar.timeline.day.2027-01-10"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["calendar.timeline.day.2027-01-16"].isHittable)
+    XCTAssertTrue(timelineEvent("Planning Sync", in: app).isHittable)
+    XCTAssertTrue(timelineEvent("Morning Walk", in: app).isHittable)
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    captureTimeline("calendar-week-reference-ios")
+  }
+
+  @MainActor
+  func testYearOverviewScreenshot() {
+    continueAfterFailure = false
+    let app = launchTimetable(mode: "Year")
+    XCTAssertTrue(app.buttons["calendar.year.month.1"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["calendar.year.month.12"].isHittable)
+    let summary = app.staticTexts["calendar.year.summary"]
+    XCTAssertTrue(summary.exists)
+    XCTAssertTrue(summary.label.contains("20 events in 2027"))
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    captureTimeline("calendar-year-reference-ios")
+  }
+
+  @MainActor
+  func testTimetableNavigationAndTimedCreation() {
+    continueAfterFailure = false
+    let app = launchTimetable(mode: "Day")
+    let gap = app.buttons["calendar.timeline.gap.2027-01-12.810"]
+    XCTAssertTrue(gap.waitForExistence(timeout: 8))
+    XCTAssertTrue(gap.isHittable)
+    gap.tap()
+    let allDay = app.switches["calendar.editor.all-day"]
+    XCTAssertTrue(allDay.waitForExistence(timeout: 8))
+    XCTAssertEqual(allDay.value as? String, "0")
+    enterTitle("Afternoon sample booking", in: app)
+    app.buttons["calendar.save"].tap()
+    let saved = timelineEvent("Afternoon sample booking", in: app)
+    XCTAssertTrue(saved.waitForExistence(timeout: 8))
+    XCTAssertTrue(saved.label.contains("13:30–14:30"))
+    saved.tap()
+    XCTAssertTrue(app.textFields["calendar.title"].waitForExistence(timeout: 8))
+    app.buttons["calendar.cancel"].tap()
+
+    app.buttons["calendar.mode.3-Day"].tap()
+    XCTAssertTrue(app.buttons["calendar.timeline.day.2027-01-14"].waitForExistence(timeout: 8))
+    app.buttons["calendar.mode.Week"].tap()
+    XCTAssertTrue(app.buttons["calendar.timeline.day.2027-01-10"].waitForExistence(timeout: 8))
+    app.buttons["calendar.mode.Year"].tap()
+    let february = app.buttons["calendar.year.month.2"]
+    XCTAssertTrue(february.waitForExistence(timeout: 8))
+    february.tap()
+    XCTAssertTrue(app.buttons["calendar.day.2027-02-01"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  private func launchTimetable(mode: String) -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = UUID().uuidString
+    app.launchEnvironment["GRAPSEE_CALENDAR_TIMETABLE_PREVIEW"] = "1"
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+    ]
+    app.launch()
+    let segment = app.buttons["calendar.mode." + mode]
+    XCTAssertTrue(segment.waitForExistence(timeout: 8))
+    segment.tap()
+    return app
+  }
+
+  @MainActor
+  private func timelineEvent(_ title: String, in app: XCUIApplication) -> XCUIElement {
+    app.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "calendar.timeline.event", title)
+    ).firstMatch
+  }
+
+  @MainActor
+  private func captureTimeline(_ name: String) {
+    let capture = XCTAttachment(
+      data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png"
+    )
+    capture.name = name
+    capture.lifetime = .keepAlways
+    add(capture)
+  }
+
+  @MainActor
   private func launch(_ token: UUID) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString
