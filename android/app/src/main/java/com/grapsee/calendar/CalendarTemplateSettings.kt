@@ -260,7 +260,7 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
     }
 }
 @Composable
-internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit){
+internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit){
     val c=libraryColors()
     var choose by remember { mutableStateOf("") }
     val current=state.calendars.firstOrNull{it.id==state.defaultCalendarId}
@@ -278,7 +278,8 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     SettingsItem("Time Format",if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)",c,action={choose="time"})
                     SettingsItem("Default Event Duration",if(state.defaultDuration==60)"1 hour" else lengthLabel(0,state.defaultDuration),c,action={choose="duration"})
                     SettingsItem("Time Zone Lock","Device local ($localZone)",c,null)
-                    SettingsItem("Show Week Numbers","Unavailable",c,null,last=true,disabledToggle=true)
+                    SettingsItem("Show Week Numbers",if(state.showWeekNumbers)"On" else "Off",c,
+                        action={onChange(state.copy(showWeekNumbers=!state.showWeekNumbers))},last=true)
                 }
                 SettingsGroup("APPEARANCE",c){
                     SettingsItem("Theme",when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"},c,action={choose="theme"})
@@ -288,9 +289,9 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                 }
                 SettingsGroup("DEFAULTS & NOTIFICATIONS",c){
                     SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"},marker=current?.category?.let(::templateColor))
-                    SettingsItem("Default Alert Time","Unavailable",c,null)
-                    SettingsItem("Second Alert","Unavailable",c,null)
-                    SettingsItem("Device Notifications","Not scheduled",c,null,last=true,badge=true)
+                    SettingsItem("Default Alert Time",state.notice.firstLead?.let { "$it min before" } ?: "None",c,onAlerts)
+                    SettingsItem("Second Alert",state.notice.secondLead?.let {"$it min before"} ?: "None",c,onAlerts)
+                    SettingsItem("Alerts & Notifications",if(state.notice.localEnabled)"Local alerts on" else "Off",c,onAlerts,last=true,badge=true)
                 }
                 SettingsGroup("LOCAL DATA & PRIVACY",c){
                     SettingsItem("Local Storage","On device ($capacity)",c,null)

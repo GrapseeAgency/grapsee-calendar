@@ -1,60 +1,155 @@
 package com.grapsee.calendar
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
-/** One saved event; deliberately no invitation, recurrence, or account identifiers. */
+/** Local iCalendar export. Invitations and accounts are never inferred. */
 internal object CalendarExport {
     private val date = DateTimeFormatter.BASIC_ISO_DATE.withLocale(Locale.ROOT)
     private val stamp = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss'Z'", Locale.ROOT)
         .withZone(ZoneOffset.UTC)
+    private val time = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss", Locale.ROOT)
+    private val weekday = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 
     fun bytes(
-        event: Entry,
-        includeNotes: Boolean = false,
-        exportedAt: Instant = Instant.now(),
-    ): ByteArray {
-        val e = event.validate()
+        event: Entry, includeNotes: Boolean = false, exportedAt: Instant = Instant.now(),
+    ): ByteArray = bytesFor(listOf(event), includeNotes, exportedAt)
+
+    fun calendar(events: List<Entry>, includeNotes: Boolean = false): ByteArray =
+        bytesFor(events, includeNotes, Instant.now())
+
+    private fun bytesFor(events: List<Entry>, includeNotes: Boolean, exportedAt: Instant): ByteArray {
+        require(events.isNotEmpty()) { "No saved events." }
+        require(events.map { it.id }.distinct().size == events.size) { "Duplicate event identifier." }
+        val saved = events.sortedWith(Entry.order)
+        saved.forEach { event ->
+            require(event.occurrenceDay == null && event.seriesStartDay == null) { "Export the original series." }
+            event.validate()
+        }
+        val zones = saved.filter { it.repeat != null && it.zoneId != null }.groupBy { requireNotNull(it.zoneId) }
+        return buildString {
+            append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Grapsee//Calendar//EN\r\n")
+            zones.forEach { (zone, entries) ->
+                zoneLines(calendarZone(zone), entries.minOf { it.day }).forEach { appendFolded(it) }
+            }
+            saved.forEach { event -> eventLines(event, includeNotes, exportedAt).forEach { appendFolded(it) } }
+            append("END:VCALENDAR\r\n")
+        }.encodeToByteArray()
+    }
+
+    private fun eventLines(e: Entry, includeNotes: Boolean, exportedAt: Instant): List<String> = buildList {
         val uuid = UUID.fromString(e.id).toString()
         require(uuid.equals(e.id, ignoreCase = true)) { "Invalid event identifier." }
         val day = date.format(e.day)
-        val lines = buildList {
-            add("BEGIN:VCALENDAR")
-            add("VERSION:2.0")
-            add("PRODID:-//Grapsee//Calendar//EN")
-            add("BEGIN:VEVENT")
-            add("UID:$uuid")
-            add("DTSTAMP:" + stamp.format(exportedAt))
-            val start = e.start
-            if (start == null) {
+        add("BEGIN:VEVENT")
+        add("UID:$uuid")
+        add("DTSTAMP:" + stamp.format(exportedAt))
+        val start = e.start
+        val zone = e.zoneId
+        when {
+            start == null -> {
                 add("DTSTART;VALUE=DATE:$day")
                 add("DTEND;VALUE=DATE:" + date.format(e.day.plusDays(1)))
-            } else {
+            }
+            zone != null && e.repeat == null -> {
+                val interval = requireNotNull(lockedEventInterval(e))
+                add("DTSTART:" + stamp.format(interval.first))
+                add("DTEND:" + stamp.format(interval.second))
+            }
+            zone != null -> {
+                // A UTC DTSTART with a weekly RRULE would drift by an hour when
+                // offset changes. Use local values and an explicit definition.
+                add("DTSTART;TZID=$zone:" + localTime(day, start))
+                add("DTEND;TZID=$zone:" + localTime(day, requireNotNull(e.end)))
+            }
+            else -> {
                 add("DTSTART:" + localTime(day, start))
                 add("DTEND:" + localTime(day, requireNotNull(e.end)))
             }
-            add("SUMMARY:" + escape(e.title))
-            if (includeNotes && e.notes.isNotEmpty()) add("DESCRIPTION:" + escape(e.notes))
-            add("END:VEVENT")
-            add("END:VCALENDAR")
         }
-        return buildString { lines.forEach { appendFolded(it) } }.encodeToByteArray()
+        e.repeat?.let { add("RRULE:" + recurrence(e, it)) }
+        add("SUMMARY:" + escape(e.title))
+        if (includeNotes && e.notes.isNotEmpty()) add("DESCRIPTION:" + escape(e.notes))
+        add("END:VEVENT")
     }
 
-    fun calendar(events: List<Entry>, includeNotes: Boolean = false): ByteArray {
-        require(events.isNotEmpty()) { "No saved events." }
-        val exportedAt = Instant.now()
-        return buildString {
-            append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Grapsee//Calendar//EN\r\n")
-            events.sortedWith(Entry.order).forEach { event ->
-                val one = bytes(event, includeNotes, exportedAt).decodeToString()
-                append(one.substring(one.indexOf("BEGIN:VEVENT\r\n"), one.lastIndexOf("END:VCALENDAR\r\n")))
+    private fun recurrence(event: Entry, rule: CalendarRepeat): String = buildList {
+        add("FREQ=" + when (rule.unit) {
+            RepeatUnit.DAYS -> "DAILY"
+            RepeatUnit.WEEKS -> "WEEKLY"
+            RepeatUnit.MONTHS -> "MONTHLY"
+            RepeatUnit.YEARS -> "YEARLY"
+        })
+        if (rule.interval != 1) add("INTERVAL=${rule.interval}")
+        when (rule.unit) {
+            RepeatUnit.WEEKS -> {
+                add("WKST=MO")
+                if (rule.weekdays.isNotEmpty()) add("BYDAY=" + rule.weekdays.sorted().joinToString(",") { weekday[it - 1] })
             }
-            append("END:VCALENDAR\r\n")
-        }.encodeToByteArray()
+            RepeatUnit.MONTHS -> if (rule.weekdays.isNotEmpty()) {
+                val ordinal = (event.day.dayOfMonth - 1) / 7 + 1
+                add("BYDAY=$ordinal${weekday[event.day.dayOfWeek.value - 1]}")
+            }
+            else -> Unit
+        }
+        val start = event.start
+        // Bound the exchange to the date range for which this app and its zone
+        // table actually supply occurrences; COUNT is preferred when achievable.
+        val count = rule.count
+        val end = if (count != null || event.zoneId != null)
+            effectiveEventDates(event, event.day, CALENDAR_LAST_DAY).fold(0 to event.day) { a, d -> a.first + 1 to d }
+            else 0 to (rule.until ?: CALENDAR_LAST_DAY)
+        if (count != null && end.first == count) {
+            add("COUNT=$count")
+        } else {
+            val cutoff = end.second
+            val until = when {
+                start == null -> date.format(cutoff)
+                event.zoneId != null -> stamp.format(requireNotNull(lockedEventInterval(event, cutoff)).first)
+                else -> localTime(date.format(cutoff), start)
+            }
+            add("UNTIL=$until")
+        }
+    }.joinToString(";")
+
+    private fun zoneLines(zone: ZoneId, firstEvent: LocalDate): List<String> = buildList {
+        add("BEGIN:VTIMEZONE")
+        add("TZID:${zone.id}")
+        val rules = zone.rules
+        val baseline = firstEvent.minusYears(1).withDayOfYear(1).atStartOfDay().atZone(zone)
+        val end = CALENDAR_LAST_DAY.plusDays(2).atStartOfDay(zone).toInstant()
+
+        fun definition(label: String, dtstart: String, before: ZoneOffset, after: ZoneOffset) {
+            add("BEGIN:$label")
+            add("DTSTART:$dtstart")
+            add("TZOFFSETFROM:" + zoneOffset(before))
+            add("TZOFFSETTO:" + zoneOffset(after))
+            add("END:$label")
+        }
+
+        // Include the observed offset before the first relevant occurrence.
+        // VTIMEZONE onset values are local, expressed using TZOFFSETFROM.
+        val initial = if (rules.isDaylightSavings(baseline.toInstant())) "DAYLIGHT" else "STANDARD"
+        definition(initial, time.format(baseline), baseline.offset, baseline.offset)
+        var transition = rules.nextTransition(baseline.toInstant())
+        while (transition != null && transition.instant < end) {
+            val label = if (rules.isDaylightSavings(transition.instant)) "DAYLIGHT" else "STANDARD"
+            definition(label, time.format(transition.dateTimeBefore), transition.offsetBefore, transition.offsetAfter)
+            transition = rules.nextTransition(transition.instant)
+        }
+        add("END:VTIMEZONE")
+    }
+
+    private fun zoneOffset(offset: ZoneOffset): String {
+        val absolute = kotlin.math.abs(offset.totalSeconds)
+        return (if (offset.totalSeconds < 0) "-" else "+") +
+            String.format(Locale.ROOT, "%02d%02d", absolute / 3600, absolute / 60 % 60) +
+            (if (absolute % 60 == 0) "" else String.format(Locale.ROOT, "%02d", absolute % 60))
     }
 
     private fun localTime(day: String, minutes: Int) =

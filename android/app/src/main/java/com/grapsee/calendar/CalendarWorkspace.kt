@@ -44,6 +44,8 @@ internal data class CalendarWorkspace(
     val defaultDuration: Int = 60,
     val theme: String = "system",
     val defaultCalendarId: String = "general",
+    val showWeekNumbers: Boolean = false,
+    val notice: NoticePreferences = NoticePreferences(),
 ) {
     fun bucket(id: String) = calendars.firstOrNull { it.id == id } ?: defaultCalendarBuckets.first()
     fun shows(event: Entry): Boolean {
@@ -106,6 +108,17 @@ internal object CalendarWorkspaceCodec {
     private fun JSONObject.textOrNull(key: String) = if (isNull(key)) null else getString(key)
     private fun JSONObject.numOrNull(key: String) = if (isNull(key)) null else getInt(key)
 
+    private fun notification(prefs: NoticePreferences): JSONObject = JSONObject()
+        .put("firstLead", prefs.firstLead ?: JSONObject.NULL)
+        .put("secondLead", prefs.secondLead ?: JSONObject.NULL)
+        .put("allDayMinute", prefs.allDayMinute)
+        .put("localEnabled", prefs.localEnabled)
+        .put("snoozeMinutes", prefs.snoozeMinutes)
+        .put("conflictWarning", prefs.conflictWarning)
+        .put("quietStart", prefs.quietStart ?: JSONObject.NULL)
+        .put("quietEnd", prefs.quietEnd ?: JSONObject.NULL)
+        .put("mutedCalendars", JSONArray(prefs.mutedCalendarIds.toList()))
+
     fun encode(next: CalendarWorkspace): String {
         validate(next)
         return JSONObject().put("version", VERSION)
@@ -114,7 +127,8 @@ internal object CalendarWorkspaceCodec {
             .put("hidden", JSONArray(next.hidden.toList())).put("active", next.activeFocus ?: JSONObject.NULL)
             .put("templates", JSONArray(next.templates.map(::template))).put("sunday", next.startOnSunday)
             .put("clock24", next.clock24).put("duration", next.defaultDuration).put("theme", next.theme)
-            .put("defaultCalendar", next.defaultCalendarId).toString()
+            .put("defaultCalendar", next.defaultCalendarId).put("weekNumbers", next.showWeekNumbers)
+            .put("notice", notification(next.notice)).toString()
     }
     fun decode(raw: String): CalendarWorkspace {
         val json = JSONObject(raw)
@@ -135,10 +149,17 @@ internal object CalendarWorkspaceCodec {
                 t.numOrNull("start"), t.numOrNull("end"), t.getString("location"), t.getString("notes"),
                 t.getString("url"), t.textOrNull("calendar"), t.getInt("uses"))
         } }
+        val notice = json.optJSONObject("notice")?.let { n ->
+            NoticePreferences(n.numOrNull("firstLead"), n.numOrNull("secondLead"), n.getInt("allDayMinute"),
+                n.getBoolean("localEnabled"), n.getInt("snoozeMinutes"), n.getBoolean("conflictWarning"),
+                n.numOrNull("quietStart"), n.numOrNull("quietEnd"),
+                n.getJSONArray("mutedCalendars").let { muted -> array(muted, muted::getString).toSet() })
+        } ?: NoticePreferences()
         return CalendarWorkspace(
             buckets, sets, data("hidden").let { array(it, it::getString).toSet() }, json.textOrNull("active"), templates,
             json.getBoolean("sunday"), json.getBoolean("clock24"), json.getInt("duration"),
             json.getString("theme"), json.getString("defaultCalendar"),
+            showWeekNumbers=json.optBoolean("weekNumbers",false), notice=notice,
         ).also(::validate)
     }
     private fun validate(state: CalendarWorkspace) {
@@ -146,6 +167,12 @@ internal object CalendarWorkspaceCodec {
         val focusIds = state.focusSets.map { it.id }.toSet()
         require(defaultCalendarBuckets.all { it.id in ids } && state.calendars.size == ids.size && ids.size <= 100)
         require(state.defaultCalendarId in ids && state.hidden.all { it in ids })
+        val notice = state.notice
+        require(listOfNotNull(notice.firstLead, notice.secondLead).all { it in 0..10080 })
+        require(notice.allDayMinute in 0..1439 && notice.snoozeMinutes in 1..120)
+        require((notice.quietStart == null) == (notice.quietEnd == null))
+        require(listOfNotNull(notice.quietStart, notice.quietEnd).all { it in 0..1439 })
+        require(notice.mutedCalendarIds.all { it in ids })
         require(state.activeFocus == null || state.activeFocus in focusIds)
         require(state.defaultDuration in 15..240 && state.theme in setOf("system", "light", "dark"))
         val idRegex = Regex("[a-z0-9_-]{1,80}")

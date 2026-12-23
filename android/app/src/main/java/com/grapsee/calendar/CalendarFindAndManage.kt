@@ -355,13 +355,13 @@ internal fun CalendarSearchScreen(
                 if (compact) item(key="filters") { filters(0.dp) }
                 if (upcoming.isNotEmpty()) {
                     item { FindSectionLabel("UPCOMING MATCHES (${upcoming.size})",palette,Modifier.padding(top=2.dp)) }
-                    items(upcoming, key={it.id}) { event ->
+                    items(upcoming, key={it.occurrenceKey}) { event ->
                         FindResult(event,bucketById[event.bucketId],palette,false) {onOpen(event)}
                     }
                 }
                 if (past.isNotEmpty()) {
                     item { FindSectionLabel("PAST MATCHES (${past.size})",palette,Modifier.padding(top=10.dp,bottom=2.dp)) }
-                    items(past, key={it.id}) { event ->
+                    items(past, key={it.occurrenceKey}) { event ->
                         FindResult(event,bucketById[event.bucketId],palette,true) {onOpen(event)}
                     }
                 }

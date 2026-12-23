@@ -1,7 +1,5 @@
 package com.grapsee.calendar
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -21,6 +19,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,10 +84,50 @@ private fun eventStripe(category: EventCategory): Color = when (category) {
     EventCategory.GENERAL -> Color(0xff797b74)
 }
 private fun zoneFor(event: Entry): String {
-    val zone = ZoneId.systemDefault()
+    val zone = event.zoneId?.let(ZoneId::of) ?: ZoneId.systemDefault()
     val minute = event.start ?: 12 * 60
     val display = event.day.atTime(minute / 60, minute % 60).atZone(zone)
     return DateTimeFormatter.ofPattern("z (O)").format(display)
+}
+
+internal fun encodeEditorRepeat(rule: CalendarRepeat?): String? = rule?.let {
+    listOf(it.unit.name,it.interval.toString(),it.weekdays.sorted().joinToString(","),
+        it.until?.toString().orEmpty(),it.count?.toString().orEmpty()).joinToString("|")
+}
+internal fun decodeEditorRepeat(raw: String?): CalendarRepeat? = raw?.split('|')?.let { v ->
+    CalendarRepeat(RepeatUnit.valueOf(v[0]),v[1].toInt(),v[2].split(',').mapNotNull(String::toIntOrNull).toSet(),
+        v[3].takeIf(String::isNotBlank)?.let(LocalDate::parse),v[4].toIntOrNull())
+}
+private fun eventRepeatLabel(rule: CalendarRepeat?,day: LocalDate): String {
+    if(rule==null) return "Does not repeat"
+    val freq=when(rule.unit) { RepeatUnit.DAYS->"day";RepeatUnit.WEEKS->"week";RepeatUnit.MONTHS->"month";RepeatUnit.YEARS->"year" }
+    val name=if(rule.interval==1) "Every $freq" else "Every ${rule.interval} ${freq}s"
+    val days = if(rule.unit==RepeatUnit.WEEKS) (rule.weekdays.ifEmpty{setOf(day.dayOfWeek.value)})
+        .sorted().joinToString(", ") { java.time.DayOfWeek.of(it).getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault()) }
+        else ""
+    return if(days.isBlank()) name else "$name • $days"
+}
+private fun noticeSummary(prefs: NoticePreferences,event: Entry): String = when {
+    !prefs.localEnabled -> "Local alerts off"
+    event.bucketId in prefs.mutedCalendarIds -> "Muted for this calendar"
+    event.start==null -> "On the event day at " + eventHours(prefs.allDayMinute)
+    else -> listOfNotNull(prefs.firstLead,prefs.secondLead).distinct().joinToString(" • ") {
+        if(it==0) "At event time" else "${it}m before"
+    }.ifEmpty { "No default alerts" }
+}
+private fun eventOverlaps(draft:Entry,events:List<Entry>):Boolean {
+    val device=ZoneId.systemDefault()
+    fun period(item:Entry): Pair<java.time.Instant,java.time.Instant>? {
+        val start=item.start?:return null
+        val end=item.end?:return null
+        if(item.zoneId!=null) return lockedEventInterval(item)
+        return item.day.atStartOfDay().plusMinutes(start.toLong()).atZone(device).toInstant() to
+            item.day.atStartOfDay().plusMinutes(end.toLong()).atZone(device).toInstant()
+    }
+    val range=period(draft)?:return false
+    return occurrencesBetween(events.filterNot{it.id==draft.id},draft.day.minusDays(2),draft.day.plusDays(2)).any { saved ->
+        period(saved)?.let { it.first<range.second && range.first<it.second }==true
+    }
 }
 
 private enum class EventMark { BACK, EDIT, EXPORT, PROFILE, CALENDAR, PIN, NOTES, REPEAT, BELL, PLUS, CHEVRON }
@@ -301,7 +341,8 @@ internal fun CalendarEventDetail(
                         PaperText(eventHours(event.start) + " – " + eventHours(event.end), paper, strong = true, size = 17)
                         PaperText("(${eventDuration(event.end - event.start)})", paper, muted = true)
                     } else PaperText("All day", paper, strong = true, size = 17)
-                    PaperText("Local time • ${zoneFor(event)}", paper, muted = true, size = 11)
+                    PaperText((if(event.zoneId==null) "Local time" else "Locked zone") + " • ${zoneFor(event)}",
+                        paper, muted = true, size = 11)
                 }
                 if (event.location.isNotBlank() || event.url.isNotBlank()) PaperSection(paper, EventMark.PIN, if (compact) 0.dp else 71.dp) {
                     if (event.location.isNotBlank()) PaperText(event.location, paper, strong = true, size = 13)
@@ -326,13 +367,14 @@ internal fun CalendarEventDetail(
                 }
                 PaperSection(paper, EventMark.REPEAT, if (compact) 0.dp else 73.dp) {
                     PaperText("Repeat", paper, strong = true, size = 13)
-                    PaperText("Never", paper)
-                    if (!compact) PaperText("Recurring events are not available.", paper, muted = true, size = 11)
+                    PaperText(eventRepeatLabel(event.repeat,event.day), paper)
+                    event.repeat?.until?.let { PaperText("Ends ${it.format(compactEventDate)}",paper,muted=true,size=11) }
+                    event.repeat?.count?.let { PaperText("$it occurrences",paper,muted=true,size=11) }
                 }
                 PaperSection(paper, EventMark.BELL, if (compact) 0.dp else 90.dp) {
                     PaperText("Alerts", paper, strong = true, size = 13)
-                    PaperText("None scheduled", paper)
-                    if (!compact) PaperText("Device notifications are unavailable.", paper, muted = true, size = 11)
+                    PaperText(noticeSummary(LocalCalendarWorkspace.current.notice,event), paper)
+                    if (!compact) PaperText("Uses the calendar’s local alert settings.", paper, muted = true, size = 11)
                 }
                 PaperSection(paper, EventMark.CALENDAR, 59.dp) {
                     PaperText("Calendar: $calendar", paper, strong = true, size = 13)
@@ -409,11 +451,12 @@ private fun FormInput(value: String, change: (String) -> Unit, hint: String, tag
 
 @Composable
 internal fun CalendarEventForm(
-    event: Entry?, initial: Entry, calendars: List<CalendarBucket>, busy: Boolean,
-    onCancel: () -> Unit, onSave: (Entry) -> Unit, onTemplates: (LocalDate) -> Unit, onSettings: () -> Unit,
+    event: Entry?, initial: Entry, calendars: List<CalendarBucket>, busy: Boolean, scheduled: List<Entry>,
+    onCancel: () -> Unit, onSave: (Entry) -> Unit,
+    onTemplates: (LocalDate,String?,CalendarRepeat?) -> Unit, onSettings: () -> Unit, onAlerts: () -> Unit,
 ) {
     val paper = if (calendarDarkTheme()) eventDark else eventLight
-    val context = LocalContext.current
+    val prefs = LocalCalendarWorkspace.current
     val seed = initial
     var title by rememberSaveable(seed.id, seed.title) { mutableStateOf(seed.title) }
     var dateText by rememberSaveable(seed.id, seed.day) { mutableStateOf(seed.day.toString()) }
@@ -427,6 +470,12 @@ internal fun CalendarEventForm(
     var calendarId by rememberSaveable(seed.id, seed.calendarId) { mutableStateOf(seed.calendarId) }
     var options by rememberSaveable(seed.id) { mutableStateOf(false) }
     var issue by rememberSaveable(seed.id) { mutableStateOf<String?>(null) }
+    var zone by rememberSaveable(seed.id,seed.zoneId) { mutableStateOf(seed.zoneId) }
+    var repeatText by rememberSaveable(seed.id,seed.repeat) { mutableStateOf(encodeEditorRepeat(seed.repeat)) }
+    var sheet by rememberSaveable(seed.id) { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<Entry?>(null) }
+    var conflict by remember { mutableStateOf(false) }
+    val repeatRule = remember(repeatText) { decodeEditorRepeat(repeatText) }
     val day = LocalDate.parse(dateText)
     val chosenCalendar = calendars.firstOrNull { it.id == calendarId }
         ?: calendars.firstOrNull { it.category == category }
@@ -436,23 +485,37 @@ internal fun CalendarEventForm(
         runCatching {
             seed.copy(title = title.trim(), day = day, start = if (allDay) null else start,
                 end = if (allDay) null else end, notes = notes.trim(), category = category,
-                location = location.trim(), url = url.trim(), calendarId = calendarId).validate()
-        }.onSuccess(onSave).onFailure { issue = it.message ?: "Check the event details." }
+                location = location.trim(), url = url.trim(), calendarId = calendarId,
+                zoneId=if(allDay)null else zone, repeat=repeatRule).validate()
+        }.onSuccess { draft ->
+            conflict = prefs.notice.conflictWarning && eventOverlaps(draft,scheduled)
+            if(conflict || event?.repeat!=null) pending=draft else onSave(draft)
+        }.onFailure { issue = it.message ?: "Check the event details." }
     }
-    fun pickTime(minute: Int, update: (Int) -> Unit) {
-        TimePickerDialog(context, { _, hour, min -> issue = null; update(hour * 60 + min) },
-            minute / 60, minute % 60, android.text.format.DateFormat.is24HourFormat(context)).show()
+    BackHandler(enabled = !busy && sheet==null && pending==null, onBack = onCancel)
+    when(sheet){
+        "starts","ends" -> CalendarDateTimePanel(day,start,end,allDay,sheet=="ends",prefs.clock24,prefs.startOnSunday,
+            scheduled,event?.id,onClose={sheet=null},onDone={ newDate,a,b,all ->
+                dateText=newDate.toString()
+                start=a;end=b;allDay=all
+                if(all) zone=null
+                issue=null;sheet=null
+            })
+        "zone" -> CalendarTimeZonePanel(zone,onClose={sheet=null},onDone={ chosen -> zone=chosen;issue=null;sheet=null })
+        "repeat" -> CalendarRepeatPanel(day,repeatRule,onClose={sheet=null},onDone={ chosen ->
+            repeatText=encodeEditorRepeat(chosen);issue=null;sheet=null
+        })
     }
-    fun pickDate() {
-        val dialog = DatePickerDialog(context, { _, year, month, number ->
-            val selected = LocalDate.of(year, month + 1, number)
-            if (selected.year in 1900..2100) { issue = null; dateText = selected.toString() }
-        }, day.year, day.monthValue - 1, day.dayOfMonth)
-        dialog.datePicker.minDate = java.util.Calendar.getInstance().apply { clear(); set(1900, 0, 1) }.timeInMillis
-        dialog.datePicker.maxDate = java.util.Calendar.getInstance().apply { clear(); set(2100, 11, 31) }.timeInMillis
-        dialog.show()
+    pending?.let { draft ->
+        AlertDialog(onDismissRequest={pending=null},title={Text(if(conflict)"Events overlap" else "Save changes to the series?")},
+            text={Text(when {
+                conflict && event?.repeat!=null -> "This date overlaps another event. Saving changes all occurrences in the series."
+                conflict -> "This event overlaps another on this date. Save both anyway?"
+                else -> "The change applies to every occurrence of this event."
+            })},
+            confirmButton={TextButton(onClick={pending=null;onSave(draft)}){Text(if(conflict)"Save anyway" else "Save series")}},
+            dismissButton={TextButton(onClick={pending=null}){Text("Keep editing")}})
     }
-    BackHandler(enabled = !busy, onBack = onCancel)
     EventScreenFrame(paper, "event-form") { compact ->
         Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -497,21 +560,28 @@ internal fun CalendarEventForm(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 39.dp), verticalAlignment = Alignment.CenterVertically) {
                         PaperText("All-day", paper, strong = true, modifier = Modifier.weight(1f))
-                        EventAllDaySwitch(allDay, paper, !busy) { allDay = it; issue = null }
+                        EventAllDaySwitch(allDay, paper, !busy) { allDay = it; if(it)zone=null; issue = null }
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                     TimeFormRow("Starts", day, if (allDay) null else start, "event-start", paper,
-                        enabled = !busy, chooseDate = ::pickDate, chooseTime = { pickTime(start) { start = it } })
+                        enabled = !busy, chooseDate = {sheet="starts"}, chooseTime = {sheet="starts"})
                     if (!allDay) {
                         HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                         TimeFormRow("Ends", day, end, "event-end", paper, enabled = !busy,
-                            chooseDate = null, chooseTime = { pickTime(end) { end = it } })
+                            chooseDate = null, chooseTime = {sheet="ends"})
                         if (end > start) PaperText(eventDuration(end - start), paper, muted = true,
                             modifier = Modifier.align(Alignment.End).padding(bottom = 5.dp), size = 10)
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
-                    PaperText("${zoneFor(seed.copy(day = day, start = if (allDay) null else start))} • Device local time",
-                        paper, modifier = Modifier.padding(vertical = 9.dp), size = 12)
+                    Row(Modifier.fillMaxWidth().heightIn(min=34.dp).testTag("event-time-zone")
+                        .clickable(enabled=!busy && !allDay,role=Role.Button){sheet="zone"}.padding(vertical=7.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        PaperText(if(allDay) "All-day events use calendar dates" else
+                            "${zoneFor(seed.copy(day=day,start=start,zoneId=zone))} • " +
+                                (if(zone==null) "Device local time" else zone.orEmpty().replace('_',' ')),
+                            paper,modifier=Modifier.weight(1f),size=12)
+                        if(!allDay) EventIcon(EventMark.CHEVRON,paper.muted)
+                    }
                 }
             }
             PaperSection(paper, EventMark.PIN, 55.dp) {
@@ -528,13 +598,20 @@ internal fun CalendarEventForm(
                 if (url.isNotBlank() && !options) PaperText(url, paper, muted = true, size = 11)
             }
             PaperSection(paper, EventMark.REPEAT, if (compact) 0.dp else 55.dp) {
-                PaperText("Repeat", paper, strong = true, size = 13)
-                PaperText("Does not repeat", paper, muted = true)
+                Row(Modifier.fillMaxWidth().heightIn(min=37.dp).clickable(enabled=!busy,role=Role.Button){sheet="repeat"}
+                    .testTag("event-repeat-rules"),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        PaperText("Repeat", paper, strong = true, size = 13)
+                        PaperText(eventRepeatLabel(repeatRule,day), paper, muted = true)
+                    }
+                    EventIcon(EventMark.CHEVRON,paper.muted)
+                }
             }
             PaperSection(paper, EventMark.BELL, if (compact) 0.dp else 83.dp) {
                 PaperText("Alerts", paper, strong = true, size = 13)
-                PaperText("None scheduled", paper, muted = true)
-                if (!compact) CalendarPill("Device notifications unavailable", paper.muted, paper.chip)
+                PaperText(noticeSummary(prefs.notice,seed.copy(start=if(allDay)null else start,
+                    category=category,calendarId=calendarId)), paper, muted = true)
+                CalendarPill("Alert settings",paper.blue,paper.chip,onSelect=onAlerts,enabled=!busy)
             }
             PaperSection(paper, EventMark.NOTES, if (compact) 0.dp else 90.dp) {
                 FormInput(notes, { if (it.length <= 4000) { notes = it; issue = null } },
@@ -554,7 +631,7 @@ internal fun CalendarEventForm(
                         FormInput(url, { if (it.length <= 2048) { url = it; issue = null } }, "URL (optional)",
                             "event-url", paper, enabled = !busy, keyboard = KeyboardType.Uri)
                         PaperAction("Templates", color = paper.blue, fill = paper.blueTint,
-                            click = { onTemplates(day) }, enabled = !busy)
+                            click = { onTemplates(day,zone,repeatRule) }, enabled = !busy)
                         Spacer(Modifier.height(5.dp))
                     }
                 }
@@ -599,7 +676,7 @@ private fun EventTimeChip(
 private fun TimeFormRow(label: String, day: LocalDate, time: Int?, tag: String, paper: EventPaper,
     enabled: Boolean, chooseDate: (() -> Unit)?, chooseTime: () -> Unit) {
     val fontScale = LocalDensity.current.fontScale
-    val format24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    val format24 = LocalCalendarWorkspace.current.clock24
     val timeLabel = time?.let {
         if (format24) eventHours(it) else LocalTime.of(it / 60, it % 60).format(compactWhen)
     }

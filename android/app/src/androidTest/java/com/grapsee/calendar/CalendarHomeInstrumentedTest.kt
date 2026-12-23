@@ -140,6 +140,47 @@ class CalendarHomeInstrumentedTest {
     }
 
     @Test
+    fun viewMenuAndEditorSchedulingUseRealEntryPoints() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val filename="workspace-schedule-${UUID.randomUUID()}.json"
+        val store=Store(ctx,filename)
+        val originalDay=MainActivity.todayProvider
+        val originalStore=MainActivity.storeProvider
+        val day=LocalDate.of(2027,1,12)
+        try {
+            store.save(emptyList())
+            MainActivity.todayProvider={day}
+            MainActivity.storeProvider={Store(it,filename)}
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNodeWithTag("calendar-view-menu-trigger").performClick()
+                compose.onNodeWithTag("calendar-menu-DAY").performClick()
+                compose.onNodeWithTag("day-tab").assertIsSelected()
+                compose.onNodeWithContentDescription("Choose calendar date").performClick()
+                compose.onNodeWithTag("calendar-jump-panel").assertIsDisplayed()
+                compose.onNodeWithText("Tomorrow",substring=true).performClick()
+                compose.onNodeWithTag("jump-go").performClick()
+                compose.onNodeWithContentDescription("New event").performClick()
+                compose.onNodeWithTag("event-title").performTextInput("Sample schedule")
+                compose.onNodeWithTag("event-date").performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-date-time-panel").assertIsDisplayed()
+                compose.onNodeWithTag("date-time-done").performClick()
+                compose.onNodeWithTag("event-repeat-rules").performScrollTo().performClick()
+                compose.onNodeWithTag("repeat-preset-weeks").performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-repeat-rules-done").performClick()
+                compose.onNodeWithTag("event-save-top").performClick()
+                compose.waitUntil(10_000) {
+                    store.load().any { it.title=="Sample schedule" && it.day==day.plusDays(1) && it.repeat?.unit==RepeatUnit.WEEKS }
+                }
+            }
+        } finally {
+            MainActivity.todayProvider=originalDay
+            MainActivity.storeProvider=originalStore
+            AtomicFile(File(ctx.noBackupFilesDir,filename)).delete()
+            AtomicFile(File(ctx.noBackupFilesDir,"$filename.workspace.json")).delete()
+        }
+    }
+
+    @Test
     fun agendaReferenceAndRealEntryPoints() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

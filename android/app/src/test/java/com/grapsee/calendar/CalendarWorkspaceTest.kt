@@ -33,6 +33,19 @@ class CalendarWorkspaceTest {
         assertEquals(event.location, template.draft(first, event.id).location)
     }
 
+    @Test fun notificationSettingsRoundTripAndLegacyFilesDoNotEnableNotifications() {
+        val notice=NoticePreferences(30,5,480,true,10,false,1320,360,setOf("work"))
+        val state=CalendarWorkspace(showWeekNumbers=true,notice=notice)
+        assertEquals(state,CalendarWorkspaceCodec.decode(CalendarWorkspaceCodec.encode(state)))
+        val earlier=org.json.JSONObject(CalendarWorkspaceCodec.encode(state)).apply {
+            remove("notice");remove("weekNumbers")
+        }
+        val restored=CalendarWorkspaceCodec.decode(earlier.toString())
+        assertFalse(restored.showWeekNumbers)
+        assertFalse(restored.notice.localEnabled)
+        assertEquals(NoticePreferences(),restored.notice)
+    }
+
     @Test fun exportAllUsesOneCalendarAndDoesNotIncludeNotesByDefault() {
         val next = event.copy(id = "daa67fb8-d9bd-490f-8d52-53f04d479b28", title = "Second event")
         val exported = CalendarExport.calendar(listOf(event, next)).decodeToString()

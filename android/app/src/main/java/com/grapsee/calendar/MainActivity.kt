@@ -74,7 +74,7 @@ open class MainActivity : ComponentActivity() {
                         surface = Color(0xfffaf9f4),
                     )
             MaterialTheme(colorScheme = colors) {
-                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults)
+                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults, javaClass == MainActivity::class.java)
             }
         }
     }
@@ -87,6 +87,7 @@ private fun CalendarScreen(
     openStore: (Context) -> Store,
     loadEvents: (Store) -> List<Entry>,
     openDefaults: () -> CalendarWorkspace,
+    allowNotices: Boolean,
 ) {
     val ctx = LocalContext.current
     val store = remember { openStore(ctx.applicationContext) }
@@ -94,6 +95,8 @@ private fun CalendarScreen(
     val scope = rememberCoroutineScope()
     val stateHolder = rememberSaveableStateHolder()
     val settingsWrites = remember { Mutex() }
+    val noticeWrites = remember { Mutex() }
+    var committedNotice by remember { mutableStateOf<NoticePreferences?>(null) }
     var data by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var workspace by remember { mutableStateOf(fallbackWorkspace) }
     var workspaceReady by remember { mutableStateOf(false) }
@@ -114,6 +117,7 @@ private fun CalendarScreen(
     BackHandler(routes.size > 1) { back() }
 
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailDate by rememberSaveable { mutableStateOf<String?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
     var draftId by rememberSaveable { mutableStateOf("") }
     var draftDayKey by rememberSaveable { mutableStateOf(day.toString()) }
@@ -121,6 +125,8 @@ private fun CalendarScreen(
     var draftText by rememberSaveable { mutableStateOf("") }
     var draftTemplate by rememberSaveable { mutableStateOf<String?>(null) }
     var templateDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var templateZone by rememberSaveable { mutableStateOf<String?>(null) }
+    var templateRepeat by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingTemplate by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicateOf by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -141,6 +147,7 @@ private fun CalendarScreen(
         val prefs = withContext(Dispatchers.IO) { runCatching { store.workspace.load(fallbackWorkspace) } }
         workspace = prefs.getOrDefault(fallbackWorkspace)
         workspaceReady = prefs.isSuccess
+        committedNotice = prefs.getOrNull()?.notice
         runCatching { withContext(Dispatchers.IO) { loadEvents(store) } }
             .onSuccess {
                 data = it
@@ -150,9 +157,25 @@ private fun CalendarScreen(
             .onFailure { error = "Could not open your calendar. Your saved file has not been replaced." }
     }
 
+    LaunchedEffect(allowNotices, ready, committedNotice, data) {
+        val notice=committedNotice
+        if(allowNotices && ready && notice!=null) withContext(Dispatchers.IO) {
+            noticeWrites.withLock {
+                runCatching { syncCalendarNotices(ctx.applicationContext,data,notice) }
+                    .onFailure { android.util.Log.w("CalendarNotices","Local reminders could not be refreshed.") }
+            }
+        }
+    }
+    val searchEvents by remember(data,today) { derivedStateOf {
+        val from=today.minusYears(1)
+        val to=today.plusYears(1)
+        occurrencesBetween(data,from,to) + data.filter { it.day !in from..to }
+    } }
+
     fun showDetail(event: Entry) {
         if (!ready || busy) return
         detailId = event.id
+        detailDate = event.occurrenceDay?.toString()
         push("detail")
     }
     fun newDraft(target: LocalDate, minute: Int? = null, title: String = "", copy: Entry? = null) {
@@ -164,6 +187,8 @@ private fun CalendarScreen(
         draftMinute = minute?.coerceIn(0, 1438)
         draftText = title.take(160)
         draftTemplate = null
+        templateZone = null
+        templateRepeat = null
         duplicateOf = copy?.id
         push("editor")
     }
@@ -173,6 +198,8 @@ private fun CalendarScreen(
         draftId = event.id
         draftDayKey = event.day.toString()
         draftTemplate = null
+        templateZone = null
+        templateRepeat = null
         duplicateOf = null
         push("editor")
     }
@@ -185,6 +212,7 @@ private fun CalendarScreen(
         workspace = next
         scope.launch {
             runCatching { settingsWrites.withLock { withContext(Dispatchers.IO) { store.workspace.save(next) } } }
+                .onSuccess { committedNotice = next.notice }
                 .onFailure {
                     if (workspace == next) workspace = before
                     error = it.message?.takeIf(String::isNotBlank) ?: "Could not save these settings."
@@ -275,9 +303,10 @@ private fun CalendarScreen(
                         onSearch = { push("search") },
                         onCalendars = { push("calendars") },
                         onSettings = { push("settings") },
+                        onShowWeekNumbers = { updateWorkspace(workspace.copy(showWeekNumbers=it)) },
                     )
                     "search" -> CalendarSearchScreen(
-                        data, workspace.calendars, today, "", ::back, ::showDetail,
+                        searchEvents, workspace.calendars, today, "", ::back, ::showDetail,
                         { text -> newDraft(day, title = text) }, { push("settings") },
                     )
                     "calendars" -> CalendarSetsScreen(data, workspace, ::updateWorkspace, ::back) { push("settings") }
@@ -292,15 +321,19 @@ private fun CalendarScreen(
                     "settings" -> CalendarSettingsScreen(
                         workspace, data.size, store.storageBytes(), ::updateWorkspace, ::back,
                         { if (data.isEmpty()) error = "There are no saved events to export." else requestExport("all") },
-                        { newDraft(day) },
+                        { newDraft(day) }, { push("alerts") },
                     )
+                    "alerts" -> CalendarAlertSettingsScreen(workspace,
+                        onSave={ updateWorkspace(workspace.copy(notice=it)); back() },
+                        onBack=::back, onQuickAdd={ newDraft(day) }, allowDelivery=allowNotices)
                     "detail" -> {
-                        val event = data.firstOrNull { it.id == detailId }
-                        if (event == null) {
+                        val source = data.firstOrNull { it.id == detailId }
+                        val event = source?.let { s -> detailDate?.let { s.copy(day=LocalDate.parse(it)) } ?: s }
+                        if (event == null || source == null) {
                             LaunchedEffect(ready) { if (ready) back() }
                         } else CalendarEventDetail(
-                            event, workspace.bucket(event.bucketId).name, ::back, { edit(event) },
-                            { requestExport(event.id) }, { newDraft(event.day, copy = event) },
+                            event, workspace.bucket(event.bucketId).name, ::back, { edit(source) },
+                            { requestExport(event.id) }, { newDraft(event.day, copy = source) },
                             { removing = event.id }, { newDraft(event.day) }, { push("settings") },
                         )
                     }
@@ -311,23 +344,27 @@ private fun CalendarScreen(
                         val template = workspace.templates.firstOrNull { it.id == draftTemplate }
                         val copied = data.firstOrNull { it.id == duplicateOf }
                         val start = draftMinute
-                        val seed = template?.draft(targetDay, saved?.id ?: draftId) ?: saved
-                            ?: copied?.copy(id = draftId, title = (copied.title.take(153) + " copy"))
+                        val seed = template?.draft(targetDay, saved?.id ?: draftId)?.copy(
+                            zoneId=templateZone, repeat=decodeEditorRepeat(templateRepeat)) ?: saved
+                            ?: copied?.copy(id = draftId, day=targetDay, title = (copied.title.take(153) + " copy"),
+                                repeat=if(copied.day==targetDay) copied.repeat else null)
                             ?: Entry(draftId, draftText, targetDay, start,
                                 start?.let { (it + workspace.defaultDuration).coerceAtMost(1439) },
                                 "", default.category, calendarId = default.id)
                         if (ready && (editorId == null || saved != null)) CalendarEventForm(
-                            saved, seed, workspace.calendars, busy,
+                            saved, seed, workspace.calendars, busy, data,
                             onCancel = { back() },
                             onSave = { event ->
                                 persist(data.filterNot { it.id == event.id } + event) {
                                     dayKey = event.day.toString()
-                                    if (saved != null) { detailId = event.id; back() } else home()
+                                    if (saved != null) { detailId = event.id; detailDate=null; back() } else home()
                                 }
-                            }, onTemplates = { selected ->
+                            }, onTemplates = { selected,zone,rule ->
                                 templateDate = selected.toString()
+                                templateZone = zone
+                                templateRepeat = encodeEditorRepeat(rule)
                                 push("templates")
-                            }, onSettings = { push("settings") },
+                            }, onSettings = { push("settings") }, onAlerts = { push("alerts") },
                         )
                     }
                 }
@@ -348,7 +385,8 @@ private fun CalendarScreen(
             }
             removing?.let { id ->
                 AlertDialog(onDismissRequest = { if (!busy) removing = null },
-                    title = { Text("Delete this event?") }, text = { Text("It will be removed from this device.") },
+                    title = { Text(if(data.any { it.id==id && it.repeat!=null }) "Delete this series?" else "Delete this event?") },
+                    text = { Text(if(data.any { it.id==id && it.repeat!=null }) "All occurrences will be removed from this device." else "It will be removed from this device.") },
                     confirmButton = {
                         TextButton(enabled = !busy, onClick = {
                             persist(data.filterNot { it.id == id }) { removing = null; back() }

@@ -1,12 +1,10 @@
 package com.grapsee.calendar
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,7 +28,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -48,7 +45,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
-private enum class CalendarMode(val label: String) {
+internal enum class CalendarMode(val label: String) {
     MONTH("Month"), AGENDA("Agenda"), DAY("Day"), THREE_DAY("3-Day"), WEEK("Week"), YEAR("Year")
 }
 
@@ -184,11 +181,13 @@ internal fun CalendarHome(
     onSearch: () -> Unit,
     onCalendars: () -> Unit,
     onSettings: () -> Unit,
+    onShowWeekNumbers: (Boolean) -> Unit = {},
 ) {
     val prefs = LocalCalendarWorkspace.current
     val colors = if (calendarDarkTheme()) darkHome else lightHome
-    val context = LocalContext.current
     var mode by rememberSaveable { mutableStateOf(CalendarMode.MONTH) }
+    var showModeMenu by rememberSaveable { mutableStateOf(false) }
+    var showJump by rememberSaveable { mutableStateOf(false) }
     var timelineReset by rememberSaveable { mutableIntStateOf(0) }
     val timelineTag = when (mode) {
         CalendarMode.DAY -> "day"
@@ -205,8 +204,12 @@ internal fun CalendarHome(
         CalendarMode.YEAR -> day.withDayOfYear(1)..LocalDate.of(day.year, 12, 31)
     }
     val dayEvents = remember(visible, period, mode) {
-        val filtered = visible.filter { it.day in period }
-        if (mode == CalendarMode.AGENDA) filtered.sortedWith(Entry.order) else filtered
+        if (mode == CalendarMode.AGENDA) {
+            val windowEnd = minOf(period.endInclusive, day.plusYears(1))
+            val following = visible.filter { it.day > windowEnd &&
+                (it.repeat == null || occurrencesBetween(listOf(it), period.start, windowEnd).isEmpty()) }
+            (occurrencesBetween(visible, period.start, windowEnd) + following).sortedWith(Entry.order)
+        } else occurrencesBetween(visible, period.start, period.endInclusive)
     }
     val groups = remember(dayEvents, mode) {
         if (mode == CalendarMode.YEAR) emptyMap() else dayEvents.groupBy { it.day }
@@ -220,25 +223,12 @@ internal fun CalendarHome(
     LaunchedEffect(day, mode) { listState.scrollToItem(0) }
     val previous = moveBy(day, mode, -1)
     val next = moveBy(day, mode, 1)
-    fun openPicker() {
-        val picker = DatePickerDialog(
-            context,
-            { _, year, m, date ->
-                LocalDate.of(year, m + 1, date).takeIf { it.supported() }?.let {
-                    onChooseDay(it)
-                    rewindActiveView()
-                }
-            },
-            day.year, day.monthValue - 1, day.dayOfMonth,
-        )
-        fun millis(y: Int, m: Int, d: Int): Long = java.util.Calendar.getInstance().apply {
-            clear()
-            set(y, m, d, 12, 0, 0)
-        }.timeInMillis
-        picker.datePicker.minDate = millis(1900, java.util.Calendar.JANUARY, 1)
-        picker.datePicker.maxDate = millis(2100, java.util.Calendar.DECEMBER, 31)
-        picker.show()
-    }
+    if(showJump) CalendarJumpPanel(day,today,if(mode==CalendarMode.MONTH) "Month Home" else mode.label,
+        onClose = { showJump=false }, onGo = {
+            onChooseDay(it)
+            rewindActiveView()
+            showJump=false
+        })
     ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing = 0.sp)) {
         Column(
             Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing),
@@ -247,9 +237,10 @@ internal fun CalendarHome(
                 modifier = Modifier.fillMaxWidth().padding(start = horizontalInset, end = 8.dp, top = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {
                 Row(
-                    Modifier.weight(1f).heightIn(min = 48.dp)
-                        .clickable(role = Role.Button) { openPicker() }
+                    Modifier.weight(1f,fill=false).heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { showJump=true }
                         .semantics {
                             contentDescription = "Choose calendar date"
                             if (mode == CalendarMode.AGENDA)
@@ -277,8 +268,12 @@ internal fun CalendarHome(
                         maxLines = if (LocalDensity.current.fontScale > 1.25f) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.width(5.dp))
-                    Glyph(CalendarGlyph.CHEVRON, colors.secondary, Modifier.size(12.dp))
+                }
+                Box(Modifier.size(42.dp,48.dp).clickable(role=Role.Button){showModeMenu=!showModeMenu}
+                    .testTag("calendar-view-menu-trigger").semantics { contentDescription="Switch calendar view" },
+                    contentAlignment=Alignment.CenterStart) {
+                    Glyph(CalendarGlyph.CHEVRON,colors.secondary,Modifier.padding(start=4.dp).size(12.dp))
+                }
                 }
                 IconButton(onClick = onSearch,
                     modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Search events" }) {
@@ -344,6 +339,11 @@ internal fun CalendarHome(
             }
             Spacer(Modifier.height(9.dp))
             HorizontalDivider(color = colors.border)
+            if(showModeMenu) Box(Modifier.fillMaxWidth().height(0.dp)) {
+                CalendarViewMenu(mode,prefs.showWeekNumbers,
+                    onMode={ requested -> mode=requested;showModeMenu=false;rewindActiveView() },
+                    onWeeks=onShowWeekNumbers,onDismiss={showModeMenu=false})
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(colors.agenda)) {
                 val cardScale = (maxWidth.value / 390f).coerceIn(1f, 1.12f)
                 if (timelineTag != null) {
@@ -425,7 +425,7 @@ internal fun CalendarHome(
                         if (mode == CalendarMode.AGENDA) item(key = "agenda-heading-$date") {
                             AgendaHeading(date, day.year, today, eventsOnDate.size, first = index == 0, colors = colors)
                         }
-                        items(eventsOnDate, key = { it.id }) { event ->
+                        items(eventsOnDate, key = { it.occurrenceKey }) { event ->
                             EventCard(
                                 event, colors, enabled = ready && !busy,
                                 reserveFloatingSpace = mode == CalendarMode.MONTH &&
@@ -507,9 +507,10 @@ private fun MonthPlate(
     next: LocalDate,
 ) {
     val month = YearMonth.from(selected)
-    val sunday = LocalCalendarWorkspace.current.startOnSunday
-    val start = weekStart(month.atDay(1), sunday)
-    val markers = remember(visible) { visible.groupBy { it.day } }
+    val workspace = LocalCalendarWorkspace.current
+    val start = weekStart(month.atDay(1), workspace.startOnSunday)
+    val showWeeks = workspace.showWeekNumbers
+    val markers = remember(visible,start) { occurrencesBetween(visible,start,start.plusDays(41)).groupBy { it.day } }
     val currentChoose by rememberUpdatedState(choose)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gridScale = (maxWidth.value / 390f).coerceIn(1f, 1.12f)
@@ -530,6 +531,9 @@ private fun MonthPlate(
             }.padding(start = 11.dp, end = 11.dp, top = 8.dp, bottom = 12.dp),
         ) {
             Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                if(showWeeks) Box(Modifier.width(21.dp),contentAlignment=Alignment.Center) {
+                    Text("Wk",color=colors.secondary,fontSize=8.sp,lineHeight=11.sp)
+                }
                 (0..6).forEach { index ->
                     val weekday = start.plusDays(index.toLong()).dayOfWeek
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -540,6 +544,14 @@ private fun MonthPlate(
             }
             repeat(6) { row ->
                 Row {
+                    if(showWeeks) {
+                        val monday = start.plusDays((row*7).toLong()).with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY))
+                        val week = monday.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+                        Box(Modifier.width(21.dp).heightIn(min=rowPitch)
+                            .semantics { contentDescription="Week $week" },contentAlignment=Alignment.Center) {
+                            Text(week.toString(),color=colors.secondary,fontSize=8.sp,lineHeight=11.sp)
+                        }
+                    }
                     repeat(7) { col ->
                         val date = start.plusDays((row * 7 + col).toLong())
                         val active = date == selected

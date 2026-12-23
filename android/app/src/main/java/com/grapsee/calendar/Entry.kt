@@ -15,7 +15,7 @@ enum class EventCategory(val wire: String, val label: String) {
     }
 }
 
-/** Floating local civil dates/times: never converted between zones. */
+/** Local civil date and times; an optional IANA zone fixes the relevant instant. */
 data class Entry(
     val id: String,
     val title: String,
@@ -27,7 +27,13 @@ data class Entry(
     val location: String = "",
     val url: String = "",
     val calendarId: String? = null,
+    val zoneId: String? = null,
+    val repeat: CalendarRepeat? = null,
+    // Read-only generated rows. Codec and CalendarExport accept saved entries only.
+    val occurrenceDay: LocalDate? = null,
+    internal val seriesStartDay: LocalDate? = null,
 ) {
+    val occurrenceKey: String get() = occurrenceDay?.let { "$id@$it" } ?: id
     val bucketId: String get() = calendarId ?: category.wire
 
     fun validate(): Entry {
@@ -47,6 +53,14 @@ data class Entry(
         ) {
             "End time must be later on the same day."
         }
+        val anchor = seriesStartDay ?: day
+        if (zoneId != null) {
+            require(start != null && end != null) { "All-day events do not use a locked time zone." }
+            require(lockedEventInterval(this, anchor) != null) {
+                "Choose a start and end time that exist in the selected time zone."
+            }
+        }
+        repeat?.validate(anchor)
         return this
     }
 
@@ -59,7 +73,9 @@ data class Entry(
             notes: String,
             id: String = UUID.randomUUID().toString(),
             category: EventCategory = EventCategory.GENERAL,
-        ) = Entry(id, title.trim(), day, start, end, notes.trim(), category).validate()
+            zoneId: String? = null,
+            repeat: CalendarRepeat? = null,
+        ) = Entry(id, title.trim(), day, start, end, notes.trim(), category, zoneId = zoneId, repeat = repeat).validate()
 
         val order =
             compareBy<Entry>(
