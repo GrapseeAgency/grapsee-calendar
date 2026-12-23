@@ -38,12 +38,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
     // In-process instrumentation can use an isolated calendar and deterministic date.
     internal companion object {
         @Volatile var todayProvider: () -> LocalDate = { LocalDate.now() }
         @Volatile var storeProvider: (Context) -> Store = { Store(it) }
     }
+
+    protected open fun calendarDate(): LocalDate = todayProvider()
+    protected open fun calendarStore(context: Context): Store = storeProvider(context)
+    protected open fun loadCalendar(store: Store): List<Entry> = store.load()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +65,9 @@ class MainActivity : ComponentActivity() {
                         background = Color(0xfffaf9f4),
                         surface = Color(0xfffaf9f4),
                     )
-            MaterialTheme(colorScheme = colors) { CalendarScreen() }
+            MaterialTheme(colorScheme = colors) {
+                CalendarScreen(::calendarDate, ::calendarStore, ::loadCalendar)
+            }
         }
     }
 }
@@ -72,9 +78,13 @@ private fun clock(m: Int) =
     LocalTime.of(m / 60, m % 60).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 
 @Composable
-private fun CalendarScreen() {
+private fun CalendarScreen(
+    initialDate: () -> LocalDate,
+    openStore: (Context) -> Store,
+    loadEvents: (Store) -> List<Entry>,
+) {
     val ctx = LocalContext.current
-    val store = remember { MainActivity.storeProvider(ctx.applicationContext) }
+    val store = remember { openStore(ctx.applicationContext) }
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var ready by remember { mutableStateOf(false) }
@@ -82,14 +92,14 @@ private fun CalendarScreen() {
     var exportWriting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
-    var today by remember { mutableStateOf(MainActivity.todayProvider()) }
+    var today by remember { mutableStateOf(initialDate()) }
     var dayKey by rememberSaveable { mutableStateOf(today.toString()) }
     val day = LocalDate.parse(dayKey)
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(retry) {
         ready = false
-        runCatching { withContext(Dispatchers.IO) { store.load() } }
+        runCatching { withContext(Dispatchers.IO) { loadEvents(store) } }
             .onSuccess {
                 data = it
                 ready = true

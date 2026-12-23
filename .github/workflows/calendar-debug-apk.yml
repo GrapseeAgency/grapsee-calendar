@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/calendar-debug-apk.yml'
+      - 'android/app/**'
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,8 @@ jobs:
           unzip -tqq "$apk"
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           package="$("$build_tools/aapt" dump badging "$apk")"
+          manifest="$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
+          grep -F 'CalendarPreviewActivity' <<<"$manifest"
           grep -E "^package: name='com\.grapsee\.calendar'" <<<"$package"
           grep -x "sdkVersion:'26'" <<<"$package"
           signature="$("$build_tools/apksigner" verify --verbose --print-certs "$apk")"
