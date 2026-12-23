@@ -567,15 +567,25 @@ struct CalendarHome: View {
           Form {
             Section("Show events in these categories") {
               ForEach(CalendarCategory.allCases, id: \.self) { category in
-                Toggle(isOn: Binding(
-                  get: { visible.contains(category) },
-                  set: { enabled in
-                    if enabled { visible.insert(category) } else { visible.remove(category) }
+                let shown = visible.contains(category)
+                Button {
+                  if shown { visible.remove(category) } else { visible.insert(category) }
+                } label: {
+                  HStack {
+                    Label(category.title, systemImage: "circle.fill").symbolRenderingMode(.palette)
+                      .foregroundStyle(category.accent, Color.primary)
+                    Spacer()
+                    Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(shown ? blue : Color.secondary)
+                      .accessibilityHidden(true)
                   }
-                )) {
-                  Label(category.title, systemImage: "circle.fill").symbolRenderingMode(.palette)
-                    .foregroundStyle(category.accent, Color.primary)
-                }.accessibilityIdentifier("calendar.category." + category.rawValue)
+                  .frame(minHeight: 44)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(category.title)
+                .accessibilityValue(shown ? "Shown" : "Hidden")
+                .accessibilityIdentifier("calendar.category." + category.rawValue)
               }
             }
           }.navigationTitle("Calendars")

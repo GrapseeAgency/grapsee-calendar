@@ -151,11 +151,19 @@ final class CalendarJourneyUITests: XCTestCase {
     XCTAssertTrue(row("Morning Review & Plan", in: app).waitForExistence(timeout: 8))
 
     app.buttons["calendar.layers"].tap()
-    let personal = app.switches["calendar.category.personal"]
+    let personal = app.buttons["calendar.category.personal"]
     XCTAssertTrue(personal.waitForExistence(timeout: 8))
+    XCTAssertEqual(personal.value as? String, "Shown")
     personal.tap()
+    let hidden = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "Hidden"), object: personal
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
     app.buttons["calendar.panel.done"].tap()
-    XCTAssertEqual(summary.label, "3 events • 3h 45m")
+    let filtered = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "3 events • 3h 45m"), object: summary
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [filtered], timeout: 8), .completed)
     XCTAssertFalse(row("Midday music break", in: app).exists)
 
     app.buttons["calendar.search"].tap()
