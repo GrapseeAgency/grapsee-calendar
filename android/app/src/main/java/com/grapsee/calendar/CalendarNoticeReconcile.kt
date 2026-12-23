@@ -7,7 +7,14 @@ import java.time.ZoneId
 
 /** No event content is persisted by this record. */
 internal data class NoticeIdentity(val eventId: String, val day: LocalDate, val originalAt: Instant)
-internal data class NoticeRecord(val identity: NoticeIdentity, val due: Instant, val snoozed: Boolean = false, val delivered: Boolean = false)
+internal data class NoticeRecord(
+    val identity: NoticeIdentity,
+    val due: Instant,
+    val snoozed: Boolean = false,
+    val delivered: Boolean = false,
+    val manualTravel: Boolean = false,
+)
+internal data class OriginalNotice(val at: Instant, val manualTravel: Boolean = false)
 internal data class NoticeCandidate(val event: Entry, val record: NoticeRecord)
 internal const val NOTICE_CAPACITY = 120
 internal const val NOTICE_LATE_SECONDS = 3600L
@@ -17,14 +24,20 @@ internal fun quietAt(minute: Int, start: Int?, end: Int?): Boolean =
     start != null && end != null && start != end &&
         if (start < end) minute in start until end else minute >= start || minute < end
 
-internal fun originalNoticeTimes(event: Entry, day: LocalDate, prefs: NoticePreferences, localZone: ZoneId): List<Instant> {
+internal fun originalNotices(event: Entry, day: LocalDate, prefs: NoticePreferences, localZone: ZoneId): List<OriginalNotice> {
     val localMinute = event.start ?: prefs.allDayMinute
     val start = if (event.zoneId != null && event.start != null)
         lockedEventInterval(event, day)?.first ?: return emptyList()
     else day.atTime(LocalTime.of(localMinute / 60, localMinute % 60)).atZone(localZone).toInstant()
-    return if (event.start == null) listOf(start)
-        else listOfNotNull(prefs.firstLead, prefs.secondLead).distinct().map { start.minusSeconds(it * 60L) }
+    if (event.start == null) return listOf(OriginalNotice(start))
+    val travelLead = prefs.travelLead
+    // If a default lead and the manual buffer land at the same instant, send
+    // one reminder with the user's more specific label.
+    return listOfNotNull(prefs.firstLead, prefs.secondLead, travelLead).distinct()
+        .map { lead -> OriginalNotice(start.minusSeconds(lead * 60L), lead == travelLead) }
 }
+internal fun originalNoticeTimes(event: Entry, day: LocalDate, prefs: NoticePreferences, localZone: ZoneId): List<Instant> =
+    originalNotices(event, day, prefs, localZone).map { it.at }
 
 /** Restored snoozes must still correspond to a valid original reminder, not merely an existing series ID.
  * Refreshes use the current event object (including current title); no content is stored in a record.
@@ -41,12 +54,13 @@ internal fun restoreNoticeSnoozes(
             if (event.bucketId in prefs.mutedCalendarIds) return@mapNotNull null
             val day = record.identity.day
             if (effectiveEventDates(event, day, day).none()) return@mapNotNull null
-            if (record.identity.originalAt !in originalNoticeTimes(event, day, prefs, localZone)) return@mapNotNull null
+            val original = originalNotices(event, day, prefs, localZone)
+                .firstOrNull { it.at == record.identity.originalAt } ?: return@mapNotNull null
             // An existing snooze is not an exemption from newly enabled quiet hours.
             val effectiveDelivery = maxOf(now, record.due)
             if (quietAt(noticeMinute(record.due, localZone), prefs.quietStart, prefs.quietEnd) ||
                 quietAt(noticeMinute(effectiveDelivery, localZone), prefs.quietStart, prefs.quietEnd)) return@mapNotNull null
-            NoticeCandidate(event, record)
+            NoticeCandidate(event, record.copy(manualTravel = original.manualTravel))
         }
         .sortedBy { it.record.due }.distinctBy { it.record.identity }.take(NOTICE_CAPACITY).toList()
 }

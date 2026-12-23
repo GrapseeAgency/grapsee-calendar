@@ -140,6 +140,47 @@ class CalendarHomeInstrumentedTest {
     }
 
     @Test
+    fun restoredAlertAndWeekControlsKeepTheirRealRoutes() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val filename="visible-controls-${UUID.randomUUID()}.json"
+        val store=Store(ctx,filename)
+        val originalStore=MainActivity.storeProvider
+        try {
+            store.save(emptyList())
+            MainActivity.storeProvider={Store(it,filename)}
+            ActivityScenario.launch(MainActivity::class.java).use {
+                // Both the reference chevron and the current view's pill can display every view option.
+                compose.onNodeWithTag("month-tab").performClick()
+                compose.onNodeWithTag("calendar-view-menu").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-menu-MONTH").performClick()
+                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithText("Show Week Numbers",substring=false).performScrollTo().performClick()
+                compose.waitUntil(10_000){store.workspace.load(CalendarWorkspace()).showWeekNumbers}
+                compose.onNodeWithText("Device Notifications",substring=false).performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-alert-settings").assertIsDisplayed()
+                compose.onNodeWithTag("alerts-travel-switch").performScrollTo().assertIsOff().performClick()
+                compose.onNodeWithTag("alerts-travel-lead-20").performScrollTo().performClick()
+                compose.onNodeWithTag("alerts-travel-switch").assertIsOn()
+                compose.onNodeWithTag("alerts-device-switch").performScrollTo().assertIsOff()
+                compose.onNodeWithTag("alerts-critical-information").performScrollTo().performClick()
+                compose.onNodeWithText("does not request that access",substring=true).assertIsDisplayed()
+                compose.onNodeWithText("OK",substring=false).performClick()
+                compose.onNodeWithTag("alerts-digest-switch").performScrollTo().assertIsOff()
+                compose.onNodeWithTag("alerts-conflict-switch").performScrollTo().assertIsOn().performClick().assertIsOff()
+                compose.onNodeWithText("Done",substring=false).performClick()
+                compose.waitUntil(10_000) {
+                    val prefs=store.workspace.load(CalendarWorkspace()).notice
+                    prefs.travelLead==20 && !prefs.localEnabled && !prefs.conflictWarning
+                }
+            }
+        } finally {
+            MainActivity.storeProvider=originalStore
+            AtomicFile(File(ctx.noBackupFilesDir,filename)).delete()
+            AtomicFile(File(ctx.noBackupFilesDir,"$filename.workspace.json")).delete()
+        }
+    }
+
+    @Test
     fun viewMenuAndEditorSchedulingUseRealEntryPoints() {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val filename="workspace-schedule-${UUID.randomUUID()}.json"

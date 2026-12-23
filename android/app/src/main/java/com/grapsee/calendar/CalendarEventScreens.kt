@@ -130,7 +130,7 @@ private fun eventOverlaps(draft:Entry,events:List<Entry>):Boolean {
     }
 }
 
-private enum class EventMark { BACK, EDIT, EXPORT, PROFILE, CALENDAR, PIN, NOTES, REPEAT, BELL, PLUS, CHEVRON }
+private enum class EventMark { BACK, EDIT, EXPORT, PROFILE, CALENDAR, PIN, NOTES, REPEAT, BELL, PLUS, CHEVRON, FORWARD }
 @Composable
 private fun EventIcon(mark: EventMark, color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(17.dp)) {
@@ -150,6 +150,7 @@ private fun EventIcon(mark: EventMark, color: Color, modifier: Modifier = Modifi
         when (mark) {
             EventMark.BACK -> path(listOf(15f to 4f, 7f to 12f, 15f to 20f))
             EventMark.CHEVRON -> path(listOf(6f to 9f, 12f to 15f, 18f to 9f))
+            EventMark.FORWARD -> path(listOf(9f to 5f, 16f to 12f, 9f to 19f))
             EventMark.EDIT -> {
                 path(listOf(4f to 17f, 16f to 5f, 19f to 8f, 7f to 20f, 3f to 21f), true)
                 line(14f, 7f, 17f, 10f)
@@ -564,11 +565,12 @@ internal fun CalendarEventForm(
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                     TimeFormRow("Starts", day, if (allDay) null else start, "event-start", paper,
-                        enabled = !busy, chooseDate = {sheet="starts"}, chooseTime = {sheet="starts"})
+                        enabled = !busy, dateTag = "event-date",
+                        chooseDate = { sheet = "starts" }, chooseTime = { sheet = "starts" })
                     if (!allDay) {
                         HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                         TimeFormRow("Ends", day, end, "event-end", paper, enabled = !busy,
-                            chooseDate = null, chooseTime = {sheet="ends"})
+                            dateTag = "event-end-date", chooseDate = { sheet = "ends" }, chooseTime = { sheet = "ends" })
                         if (end > start) PaperText(eventDuration(end - start), paper, muted = true,
                             modifier = Modifier.align(Alignment.End).padding(bottom = 5.dp), size = 10)
                     }
@@ -580,7 +582,7 @@ internal fun CalendarEventForm(
                             "${zoneFor(seed.copy(day=day,start=start,zoneId=zone))} • " +
                                 (if(zone==null) "Device local time" else zone.orEmpty().replace('_',' ')),
                             paper,modifier=Modifier.weight(1f),size=12)
-                        if(!allDay) EventIcon(EventMark.CHEVRON,paper.muted)
+                        if(!allDay) EventIcon(EventMark.FORWARD,paper.muted)
                     }
                 }
             }
@@ -604,14 +606,21 @@ internal fun CalendarEventForm(
                         PaperText("Repeat", paper, strong = true, size = 13)
                         PaperText(eventRepeatLabel(repeatRule,day), paper, muted = true)
                     }
-                    EventIcon(EventMark.CHEVRON,paper.muted)
+                    EventIcon(EventMark.FORWARD,paper.muted)
                 }
             }
             PaperSection(paper, EventMark.BELL, if (compact) 0.dp else 83.dp) {
-                PaperText("Alerts", paper, strong = true, size = 13)
-                PaperText(noticeSummary(prefs.notice,seed.copy(start=if(allDay)null else start,
-                    category=category,calendarId=calendarId)), paper, muted = true)
-                CalendarPill("Alert settings",paper.blue,paper.chip,onSelect=onAlerts,enabled=!busy)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(enabled = !busy, role = Role.Button, onClick = onAlerts)
+                    .testTag("event-alert-settings"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        PaperText("Alerts", paper, strong = true, size = 13)
+                        PaperText(noticeSummary(prefs.notice, seed.copy(start = if (allDay) null else start,
+                            category = category, calendarId = calendarId)), paper, muted = true)
+                        PaperText("Alert settings", paper, strong = true, size = 11)
+                    }
+                    EventIcon(EventMark.FORWARD, paper.muted)
+                }
             }
             PaperSection(paper, EventMark.NOTES, if (compact) 0.dp else 90.dp) {
                 FormInput(notes, { if (it.length <= 4000) { notes = it; issue = null } },
@@ -674,7 +683,7 @@ private fun EventTimeChip(
 
 @Composable
 private fun TimeFormRow(label: String, day: LocalDate, time: Int?, tag: String, paper: EventPaper,
-    enabled: Boolean, chooseDate: (() -> Unit)?, chooseTime: () -> Unit) {
+    enabled: Boolean, dateTag: String, chooseDate: () -> Unit, chooseTime: () -> Unit) {
     val fontScale = LocalDensity.current.fontScale
     val format24 = LocalCalendarWorkspace.current.clock24
     val timeLabel = time?.let {
@@ -692,8 +701,7 @@ private fun TimeFormRow(label: String, day: LocalDate, time: Int?, tag: String, 
                 PaperText(label, paper, strong = true)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     EventTimeChip(dateLabel, paper, Modifier.weight(1.5f)
-                        .then(if (chooseDate != null) Modifier.testTag("event-date") else Modifier),
-                        enabled, chooseDate)
+                        .testTag(dateTag), enabled, chooseDate)
                     if (timeLabel != null) EventTimeChip(timeLabel, paper, Modifier.weight(1f).testTag(tag),
                         enabled, chooseTime)
                 }
@@ -703,7 +711,7 @@ private fun TimeFormRow(label: String, day: LocalDate, time: Int?, tag: String, 
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 PaperText(label, paper, strong = true, modifier = Modifier.weight(1f))
                 EventTimeChip(dateLabel, paper, Modifier.width(dateWidth)
-                    .then(if (chooseDate != null) Modifier.testTag("event-date") else Modifier), enabled, chooseDate)
+                    .testTag(dateTag), enabled, chooseDate)
                 if (timeLabel != null) EventTimeChip(timeLabel, paper, Modifier.width(timeWidth).testTag(tag),
                     enabled, chooseTime)
             }

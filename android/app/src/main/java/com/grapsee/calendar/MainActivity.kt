@@ -163,6 +163,8 @@ private fun CalendarScreen(
             noticeWrites.withLock {
                 runCatching { syncCalendarNotices(ctx.applicationContext,data,notice) }
                     .onFailure { android.util.Log.w("CalendarNotices","Local reminders could not be refreshed.") }
+                runCatching { reconcileCalendarDigest(ctx.applicationContext,notice) }
+                    .onFailure { android.util.Log.w("CalendarNotices","Local digest could not be refreshed.") }
             }
         }
     }

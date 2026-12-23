@@ -62,4 +62,27 @@ class CalendarNoticeReconcileTest {
         assertEquals(NOTICE_CAPACITY,restored(records,events).size)
         assertFalse(record.toString().contains(event.title))
     }
+
+    @Test fun manualTravelUsesLockedStartDeduplicatesAndNeverAppliesAllDay(){
+        val locked = event.copy(zoneId="Asia/Dhaka")
+        val config = prefs.copy(firstLead=15, secondLead=45, travelLead=45)
+        val planned = originalNotices(locked,day,config,zone)
+        assertEquals(listOf(
+            OriginalNotice(Instant.parse("2027-01-12T03:45:00Z")),
+            OriginalNotice(Instant.parse("2027-01-12T03:15:00Z"),manualTravel=true),
+        ),planned)
+        val allDay = originalNotices(locked.copy(start=null,end=null,zoneId=null),day,config,zone)
+        assertEquals(listOf(OriginalNotice(Instant.parse("2027-01-12T09:00:00Z"))),allDay)
+    }
+    @Test fun manualBufferSnoozeRevalidatesCurrentPreferenceWithoutDuplicate(){
+        val earlier = Instant.parse("2027-01-12T09:15:00Z")
+        val deferred = Instant.parse("2027-01-12T09:20:00Z")
+        val snooze = NoticeRecord(NoticeIdentity(event.id,day,earlier),deferred,snoozed=true,manualTravel=true)
+        val configured = prefs.copy(travelLead=45)
+        assertEquals(listOf(snooze),restored(records=listOf(snooze,snooze),config=configured,at=earlier.plusSeconds(60)).map { it.record })
+        assertTrue(restored(records=listOf(snooze),config=prefs,at=earlier.plusSeconds(60)).isEmpty())
+        val stillGeneric = restored(records=listOf(snooze),config=prefs.copy(secondLead=45),at=earlier.plusSeconds(60))
+        assertEquals(false,stillGeneric.single().record.manualTravel)
+    }
+
 }

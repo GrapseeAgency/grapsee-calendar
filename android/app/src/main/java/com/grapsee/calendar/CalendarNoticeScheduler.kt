@@ -51,14 +51,16 @@ private fun readNoticeRecords(store: android.content.SharedPreferences): Map<Str
                 val item = json.getJSONObject(token)
                 token to NoticeRecord(
                     NoticeIdentity(item.getString("eventId"), LocalDate.parse(item.getString("day")), Instant.ofEpochMilli(item.getLong("original"))),
-                    Instant.ofEpochMilli(item.getLong("due")), item.getBoolean("snoozed"), item.optBoolean("delivered",false))
+                    Instant.ofEpochMilli(item.getLong("due")), item.getBoolean("snoozed"),
+                    item.optBoolean("delivered", false), item.optBoolean("manualTravel", false))
             }.getOrNull()
         }.toMap()
     }.getOrDefault(emptyMap())
 private fun encodeNoticeRecords(records: Map<String, NoticeRecord>): String = JSONObject().apply {
     records.forEach { (token, r) ->
         put(token, JSONObject().put("eventId", r.identity.eventId).put("day", r.identity.day.toString())
-            .put("original", r.identity.originalAt.toEpochMilli()).put("due", r.due.toEpochMilli()).put("snoozed", r.snoozed).put("delivered",r.delivered))
+            .put("original", r.identity.originalAt.toEpochMilli()).put("due", r.due.toEpochMilli())
+            .put("snoozed", r.snoozed).put("delivered", r.delivered).put("manualTravel", r.manualTravel))
     }
 }.toString()
 
@@ -86,16 +88,20 @@ internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: N
         val restoredIdentities = restored.map { it.record.identity }.toSet()
         val limit = now.plusSeconds(366L * 24 * 3600)
         val from=now.atZone(localZone).toLocalDate().minusDays(2)
-        val until=limit.atZone(localZone).toLocalDate().plusDays(2)
+        val longestLead = listOfNotNull(prefs.firstLead, prefs.secondLead, prefs.travelLead).maxOrNull() ?: 0
+        // Events can start outside the alarm horizon and still have a buffer inside it.
+        val until=limit.atZone(localZone).toLocalDate().plusDays(longestLead / 1440L + 2L)
         val earliest=java.util.PriorityQueue<NoticeCandidate>(compareByDescending { it.record.due })
         if (enabled && room > 0) events.asSequence().filter { it.bucketId !in prefs.mutedCalendarIds }.forEach { event ->
             effectiveEventDates(event,from,until).forEach { day ->
-                originalNoticeTimes(event,day,prefs,localZone).filter { at ->
-                    at>now && at<=limit && !quietAt(noticeMinute(at,localZone),prefs.quietStart,prefs.quietEnd)
-                }.forEach { at ->
+                originalNotices(event,day,prefs,localZone).filter { original ->
+                    original.at>now && original.at<=limit &&
+                        !quietAt(noticeMinute(original.at,localZone),prefs.quietStart,prefs.quietEnd)
+                }.forEach { original ->
+                    val at = original.at
                     val identity=NoticeIdentity(event.id,day,at)
                     if(identity !in restoredIdentities){
-                        val candidate=NoticeCandidate(event,NoticeRecord(identity,at))
+                        val candidate=NoticeCandidate(event,NoticeRecord(identity,at,manualTravel=original.manualTravel))
                         if(earliest.size<room) earliest.add(candidate)
                         else if(at<earliest.peek().record.due) { earliest.poll();earliest.add(candidate) }
                     }
@@ -130,6 +136,16 @@ internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: N
 /** Explicit, non-exported broadcast. Quiet periods suppress a delayed alarm or snooze too. */
 class CalendarNoticeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == CALENDAR_DIGEST_ACTION) {
+            val pending = goAsync()
+            try {
+                deliverCalendarDigest(context, intent) { pending.finish() }
+            } catch (failure: Exception) {
+                pending.finish()
+                android.util.Log.w("CalendarDigest", "The local digest could not be delivered.", failure)
+            }
+            return
+        }
         val token = intent.data?.lastPathSegment ?: return
         val title = intent.getStringExtra("title") ?: return
         val store = noticeStore(context)
@@ -171,7 +187,9 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
             val minutes = store.getInt("snooze", 5)
             val notification = Notification.Builder(context, CALENDAR_NOTICE_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(title).setContentText("Calendar event reminder").setAutoCancel(true)
+                .setContentTitle(title)
+                .setContentText(if (record.manualTravel) "Time to leave (manual buffer)" else "Calendar event reminder")
+                .setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(Notification.Builder(context, CALENDAR_NOTICE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Calendar reminder").build())
                 .setContentIntent(open).addAction(Notification.Action.Builder(null, "Snooze ${minutes}m", snooze).build()).build()

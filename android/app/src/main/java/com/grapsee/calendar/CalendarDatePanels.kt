@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -105,11 +104,11 @@ private fun DateLabel(value: String, color: Color, modifier: Modifier = Modifier
 @Composable
 private fun DateControl(value: String, paper: DatePaper, modifier: Modifier = Modifier,
     fill: Color = Color.Transparent, ink: Color = paper.ink, outline: Boolean = false,
-    enabled: Boolean = true, strong: Boolean = false, tap: () -> Unit) {
+    enabled: Boolean = true, strong: Boolean = false, paddingX: Dp = 9.dp, tap: () -> Unit) {
     Box(modifier.heightIn(min = 24.dp).clip(RoundedCornerShape(10.dp)).background(fill)
         .then(if (outline) Modifier.border(0.75.dp, paper.rule, RoundedCornerShape(10.dp)) else Modifier)
         .clickable(enabled = enabled, role = Role.Button, onClick = tap)
-        .padding(horizontal = 9.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+        .padding(horizontal = paddingX, vertical = 4.dp), contentAlignment = Alignment.Center) {
         DateLabel(value, if (enabled) ink else paper.secondary.copy(alpha = 0.55f), size = 11, strong = strong, align = TextAlign.Center)
     }
 }
@@ -134,6 +133,7 @@ private fun DateDialog(onClose: () -> Unit, bottom: Boolean, content: @Composabl
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CalendarJumpPanel(
     selected: LocalDate, today: LocalDate, currentView: String, onClose: () -> Unit, onGo: (LocalDate) -> Unit,
@@ -205,20 +205,21 @@ internal fun CalendarJumpPanel(
                     issue = null
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(if (conventional) 6.dp else 4.dp)) {
-                        DateControl("Today (${today.format(briefDate)})", paper, outline = true,
+                    FlowRow(Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(if (conventional) 6.dp else 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        DateControl("Today (${today.format(briefDate)})", paper, Modifier.testTag("jump-today-shortcut"), outline = true,
                             enabled = today.canPick()) { customYear = false; stage(today) }
-                        DateControl("Tomorrow (${tomorrow.format(briefDate)})", paper, outline = true,
+                        DateControl("Tomorrow (${tomorrow.format(briefDate)})", paper, Modifier.testTag("jump-tomorrow"), outline = true,
                             enabled = tomorrow.canPick()) { customYear = false; stage(tomorrow) }
-                        DateControl("Next Monday (${monday.format(briefDate)})", paper, outline = true,
+                        DateControl("Next Monday (${monday.format(briefDate)})", paper, Modifier.testTag("jump-next-monday"), outline = true,
                             enabled = monday.canPick()) { customYear = false; stage(monday) }
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DateControl("Next Month (${nextMonth.format(shortMonth)})", paper, outline = true,
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        DateControl("Next Month (${nextMonth.format(shortMonth)})", paper, Modifier.testTag("jump-next-month"), outline = true,
                             enabled = nextMonth.canPick()) { customYear = false; stage(nextMonth) }
-                        DateControl("Custom Year", paper, outline = true, fill = if (customYear) paper.tint else Color.Transparent,
+                        DateControl("Custom Year", paper, Modifier.testTag("jump-custom-year-action"), outline = true, fill = if (customYear) paper.tint else Color.Transparent,
                             tap = ::defaultYear)
                     }
                 }
@@ -509,7 +510,8 @@ internal fun CalendarDateTimePanel(
                         val duration = visibleMinute()?.let { active ->
                             if (endTab) active - startDraft else endDraft - active
                         } ?: 0
-                        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(vertical = 6.dp),
+                        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("date-time-other-time")
+                            .clickable(role = Role.Button) { tab(!endTab) }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             DateLabel(if (endTab) "Start Time" else "End Time", paper.ink, strong = true, size = 12)
                             DateLabel("${activeDate.format(panelDayLabel)} • ${minToClock(other, clock24)}" +
@@ -518,25 +520,37 @@ internal fun CalendarDateTimePanel(
                         }
                     } else Spacer(Modifier.height(7.dp))
                 }
+                if (!allDayDraft && compact) DateTimeShortcuts(paper, clock24,
+                    Modifier.padding(top = 6.dp), ::setDuration, ::nextFree, ::morning)
             }
             issue?.let {
                 DateLabel(it, paper.error, Modifier.fillMaxWidth().padding(horizontal = modalInset, vertical = 4.dp),
                     size = 11)
             }
-            if (!allDayDraft) {
+            if (!allDayDraft && !compact) {
                 HorizontalDivider(thickness = 0.75.dp, color = paper.rule)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = modalInset, vertical = if (compact) 4.dp else 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("+30m" to 30, "+1h" to 60, "+1.5h" to 90, "+2h" to 120).forEach { (label, duration) ->
-                        DateControl(label, paper, fill = paper.chip) { setDuration(duration) }
-                    }
-                    DateControl("Next Free Slot", paper, Modifier.testTag("date-time-next-free"),
-                        fill = paper.chip, tap = ::nextFree)
-                    DateControl("Morning (${minToClock(540, clock24)})", paper, fill = paper.chip, tap = ::morning)
-                }
+                DateTimeShortcuts(paper, clock24,
+                    Modifier.padding(horizontal = modalInset, vertical = 8.dp),
+                    ::setDuration, ::nextFree, ::morning)
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DateTimeShortcuts(paper: DatePaper, clock24: Boolean, modifier: Modifier,
+    setDuration: (Int) -> Unit, nextFree: () -> Unit, morning: () -> Unit) {
+    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        listOf("+30m" to 30, "+1h" to 60, "+1.5h" to 90, "+2h" to 120).forEach { (label, duration) ->
+            DateControl(label, paper, Modifier.testTag("date-time-duration-$duration"),
+                fill = paper.chip, paddingX = 6.dp) { setDuration(duration) }
+        }
+        DateControl("Next Free Slot", paper, Modifier.testTag("date-time-next-free"),
+            fill = paper.chip, paddingX = 6.dp, tap = nextFree)
+        DateControl("Morning (${minToClock(540, clock24)})", paper, Modifier.testTag("date-time-morning"),
+            fill = paper.chip, paddingX = 6.dp, tap = morning)
     }
 }
 

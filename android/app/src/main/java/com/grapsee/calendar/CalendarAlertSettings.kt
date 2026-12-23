@@ -33,6 +33,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +54,20 @@ internal data class NoticePreferences(
     val quietStart: Int? = null,
     val quietEnd: Int? = null,
     val mutedCalendarIds: Set<String> = emptySet(),
+    val travelLead: Int? = null,
+    val digestMinute: Int? = null,
+)
+
+private val noticeDraftSaver = listSaver<NoticePreferences,Any>(
+    save={ p -> listOf(p.firstLead?:-1,p.secondLead?:-1,p.allDayMinute,p.localEnabled,
+        p.snoozeMinutes,p.conflictWarning,p.quietStart?:-1,p.quietEnd?:-1,
+        p.mutedCalendarIds.sorted().joinToString(","),p.travelLead?:-1,p.digestMinute?:-1) },
+    restore={ fields ->
+        fun number(index:Int)=(fields[index] as Int).takeIf { it>=0 }
+        NoticePreferences(number(0),number(1),fields[2] as Int,fields[3] as Boolean,
+            fields[4] as Int,fields[5] as Boolean,number(6),number(7),
+            (fields[8] as String).split(',').filter(String::isNotBlank).toSet(),number(9),number(10))
+    }
 )
 
 private data class AlertPalette(val bg:Color,val header:Color,val card:Color,val border:Color,val text:Color,val secondary:Color,val accent:Color,val switchOff:Color,val field:Color)
@@ -73,26 +92,34 @@ private fun categoryNoticeColor(category: EventCategory) = when(category){
         }
     }
 }
-@Composable private fun AlertSwitch(checked:Boolean,p:AlertPalette,onToggle:((Boolean)->Unit)?){
+@Composable private fun AlertSwitch(checked:Boolean,p:AlertPalette){
     Box(Modifier.width(37.dp).height(22.dp).clip(CircleShape)
-        .background(if(checked) p.accent else p.switchOff)
-        .then(if(onToggle!=null) Modifier.toggleable(checked,role=Role.Switch,onValueChange=onToggle) else Modifier.semantics{contentDescription="Unavailable"}),
+        .background(if(checked) p.accent else p.switchOff),
         contentAlignment=if(checked)Alignment.CenterEnd else Alignment.CenterStart){
         Box(Modifier.padding(2.dp).size(18.dp).background(Color.White,CircleShape))
     }
 }
 @Composable private fun AlertRow(label:String,p:AlertPalette,value:String?=null,caption:String?=null,check:Boolean?=null,
-    toggle:((Boolean)->Unit)?=null,action:(()->Unit)?=null,last:Boolean=false,marker:Color?=null){
-    BoxWithConstraints(Modifier.fillMaxWidth().then(if(action!=null)Modifier.clickable(role=Role.Button,onClick=action) else Modifier)){
+    toggle:((Boolean)->Unit)?=null,action:(()->Unit)?=null,last:Boolean=false,marker:Color?=null,
+    tag:String?=null,adjust:(()->Unit)?=null){
+    BoxWithConstraints(Modifier.fillMaxWidth().then(if(tag!=null)Modifier.testTag(tag) else Modifier).then(when{
+        check!=null && toggle!=null -> Modifier.toggleable(check,role=Role.Switch,onValueChange=toggle)
+        action!=null -> Modifier.clickable(role=Role.Button,onClick=action)
+        check!=null -> Modifier.toggleable(check,enabled=false,role=Role.Switch,onValueChange={})
+        else -> Modifier
+    })){
         val valueCap=maxWidth*.51f
         Row(Modifier.fillMaxWidth().heightIn(min=if(caption==null)32.6.dp else 46.dp).padding(horizontal=11.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
             if(marker!=null){Box(Modifier.size(9.dp).background(marker,CircleShape));Spacer(Modifier.width(7.dp))}
             Column(Modifier.weight(1f)){
                 Text(label, fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium,color=p.text)
-                if(caption!=null)Text(caption,fontSize=11.sp,lineHeight=15.sp,color=p.secondary)
+                if(caption!=null)Text(caption,
+                    modifier=if(adjust==null)Modifier else Modifier.testTag("${tag.orEmpty()}-adjust")
+                        .clickable(role=Role.Button,onClickLabel="Change $label",onClick=adjust),
+                    fontSize=11.sp,lineHeight=15.sp,color=if(adjust==null)p.secondary else p.accent)
             }
             Spacer(Modifier.width(8.dp))
-            if(check!=null)AlertSwitch(check,p,toggle)
+            if(check!=null)AlertSwitch(check,p)
             else if(value!=null){
                 Text(value,Modifier.widthIn(max=valueCap),fontSize=12.sp,lineHeight=16.sp,color=p.secondary,textAlign=TextAlign.End)
                 if(action!=null){Spacer(Modifier.width(7.dp));AlertIcon("chevron",p.border,Modifier.size(12.dp))}
@@ -114,12 +141,22 @@ private fun leadLabel(value:Int?)=when(value){null->"None";0->"At time of event"
 internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(NoticePreferences)->Unit,onBack:()->Unit,onQuickAdd:()->Unit,allowDelivery:Boolean=true){
     val p=alertPalette()
     val context=LocalContext.current
-    var draft by remember { mutableStateOf(workspace.notice) }
-    var option by remember { mutableStateOf("") }
-    var discard by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
+    var draft by rememberSaveable(stateSaver=noticeDraftSaver) { mutableStateOf(workspace.notice) }
+    var option by rememberSaveable { mutableStateOf("") }
+    var discard by rememberSaveable { mutableStateOf(false) }
+    var status by rememberSaveable { mutableStateOf("") }
+    var canDeliver by remember { mutableStateOf(allowDelivery && noticePermissionGranted(context)) }
+    DisposableEffect(context,allowDelivery) {
+        val lifecycle=(context as? LifecycleOwner)?.lifecycle
+        val observer=LifecycleEventObserver { _,event ->
+            if(event==Lifecycle.Event.ON_RESUME) canDeliver=allowDelivery && noticePermissionGranted(context)
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
-        granted->draft=draft.copy(localEnabled=granted&&noticePermissionGranted(context))
+        granted->canDeliver=granted&&noticePermissionGranted(context)
+        draft=draft.copy(localEnabled=canDeliver)
         if(!draft.localEnabled)status="Android notification permission is off. Enable it in system settings."
     }
     fun back(){if(draft==workspace.notice)onBack() else discard=true}
@@ -131,11 +168,15 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
         if(!allowDelivery) return
         if(!enabled){draft=draft.copy(localEnabled=false);return}
         ensureCalendarNoticeChannel(context)
-        if(noticePermissionGranted(context)) draft=draft.copy(localEnabled=true)
-        else if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if(noticePermissionGranted(context)) {
+            canDeliver=true
+            draft=draft.copy(localEnabled=true)
+        } else if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         else status="Android notification permission is off. Enable it in system settings."
     }
+    val activeDelivery=allowDelivery && draft.localEnabled && canDeliver
+    fun setDigestTime()=timePicker(draft.digestMinute?:480){draft=draft.copy(digestMinute=it)}
     BackHandler{back()}
     Column(Modifier.fillMaxSize().background(p.header).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-alert-settings")){
         val safeTop=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -153,35 +194,56 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
                     AlertRow("First Alert",p,leadLabel(draft.firstLead),action={option="first"})
                     AlertRow("Second Alert",p,leadLabel(draft.secondLead),action={option="second"})
                     AlertRow("All-Day Events",p,time(draft.allDayMinute)+" on day of event",action={timePicker(draft.allDayMinute){draft=draft.copy(allDayMinute=it)}})
-                    AlertRow("Time to Leave Alerts",p,caption="Location and traffic alerts unavailable",check=false,last=true)
+                    AlertRow("Time to Leave Alerts",p,
+                        caption=draft.travelLead?.let{"$it min manual buffer"+if(activeDelivery)"" else " • delivery off"}
+                            ?: "Choose your travel buffer; no live traffic",
+                        check=draft.travelLead!=null,toggle={ if(it)option="travel" else draft=draft.copy(travelLead=null) },
+                        last=true,tag="alerts-travel-switch",adjust=if(draft.travelLead!=null)({option="travel"})else null)
                 }
                 AlertGroup("NOTIFICATION CHANNELS",p){
-                    AlertRow("Device Notifications",p,caption=if(allowDelivery)null else "Delivery disabled in the isolated preview",
-                        check=draft.localEnabled && allowDelivery,toggle=if(allowDelivery) ::setLocal else null)
-                    AlertRow("Critical Alerts",p,caption="Do Not Disturb override unavailable",check=false)
-                    AlertRow("Email Summaries",p,"Unavailable")
+                    AlertRow("Device Notifications",p,caption=when {
+                        !allowDelivery -> "Delivery disabled in the isolated preview"
+                        draft.localEnabled && !canDeliver -> "Android notification permission is off"
+                        else -> null
+                    },check=activeDelivery,toggle=if(allowDelivery) ::setLocal else null,
+                        action=if(allowDelivery)null else ({status="This isolated preview never posts notifications or requests permission. Open Grapsee Calendar to enable delivery."}),
+                        tag="alerts-device-switch")
+                    AlertRow("Critical Alerts",p,caption="Do Not Disturb override unavailable",check=false,
+                        action={status="Calendar uses regular Android notifications. It cannot override Do Not Disturb and does not request that access."},
+                        tag="alerts-critical-information")
+                    AlertRow("Email Summaries",p,"Unavailable",
+                        action={status="Calendar does not send email or connect to a mail service. Upcoming Event Digest is a local notification, not an email."},
+                        tag="alerts-email-information")
                     AlertRow("Sound & Haptics",p,"Android settings",action={
-                        ensureCalendarNoticeChannel(context)
-                        runCatching{context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID,CALENDAR_NOTICE_CHANNEL))}
-                            .onFailure{status="System notification settings could not be opened."}
+                        if(!allowDelivery)status="Notification channels aren’t changed by the isolated preview."
+                        else {
+                            ensureCalendarNoticeChannel(context)
+                            runCatching{context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID,CALENDAR_NOTICE_CHANNEL))}
+                                .onFailure{status="System notification settings could not be opened."}
+                        }
                     },last=true)
                 }
                 AlertGroup("SMART ALERTS & SNOOZE",p){
                     AlertRow("Snooze Duration",p,"${draft.snoozeMinutes} minutes",action={option="snooze"})
-                    AlertRow("Upcoming Event Digest",p,caption="Daily briefing unavailable",check=false)
-                    AlertRow("Conflict Warning",p,caption="Alert when adding overlapping events",check=draft.conflictWarning,toggle={draft=draft.copy(conflictWarning=it)})
+                    AlertRow("Upcoming Event Digest",p,
+                        caption=draft.digestMinute?.let{"Daily on-device summary at "+time(it)+if(activeDelivery)"" else " • delivery off"}
+                            ?: "Choose a time for a daily on-device summary",
+                        check=draft.digestMinute!=null,toggle={if(it)setDigestTime() else draft=draft.copy(digestMinute=null)},
+                        tag="alerts-digest-switch",adjust=if(draft.digestMinute!=null)({setDigestTime()})else null)
+                    AlertRow("Conflict Warning",p,caption="Alert when adding overlapping events",check=draft.conflictWarning,
+                        toggle={draft=draft.copy(conflictWarning=it)},tag="alerts-conflict-switch")
                     AlertRow("Quiet Hours",p,if(draft.quietStart!=null && draft.quietEnd!=null)time(draft.quietStart!!)+" – "+time(draft.quietEnd!!) else "Off",action={option="quiet"},last=true)
                 }
                 AlertGroup("CALENDAR-SPECIFIC NOTIFICATIONS",p){
                     workspace.calendars.forEachIndexed{index,bucket->
                         val muted=bucket.id in draft.mutedCalendarIds
-                        AlertRow(bucket.name,p,if(muted)"Muted" else if(draft.localEnabled)"All alerts active" else "Allowed (local off)",action={
+                        AlertRow(bucket.name,p,if(muted)"Muted" else if(activeDelivery)"All alerts active" else "Allowed (local off)",action={
                             draft=draft.copy(mutedCalendarIds=if(muted)draft.mutedCalendarIds-bucket.id else draft.mutedCalendarIds+bucket.id)
                         },last=index==workspace.calendars.lastIndex,marker=categoryNoticeColor(bucket.category))
                     }
                 }
-                Text("Local reminders only. Android may delay delivery. Calendar schedules the next 120 reminders within a year when opened or saved. Reopen after a restart.",fontSize=11.sp,lineHeight=15.sp,color=p.secondary)
+                Text("Local notifications only. Android may delay delivery. Calendar prepares the next 120 event reminders within a year, plus your daily digest if enabled. Reopen after a restart.",fontSize=11.sp,lineHeight=15.sp,color=p.secondary)
             }
             Box(Modifier.align(Alignment.BottomEnd).padding(horizontal=14.dp,vertical=12.dp).size(40.dp).shadow(4.dp,CircleShape).clip(CircleShape).background(Color(0xff326add))
                 .clickable { if(draft==workspace.notice)onQuickAdd() else option="quick" }.semantics{contentDescription="New event"},contentAlignment=Alignment.Center){AlertIcon("plus",Color.White,Modifier.size(19.dp))}
@@ -202,6 +264,17 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
                 else leadOptions.forEach{v->Text(leadLabel(v),Modifier.fillMaxWidth().clickable{
                     draft=if(option=="first")draft.copy(firstLead=v) else draft.copy(secondLead=v);option=""
                 }.padding(vertical=11.dp))}
+            }},confirmButton={TextButton(onClick={option=""}){Text("Cancel")}})
+    }
+    if(option=="travel"){
+        AlertDialog(onDismissRequest={option=""},title={Text("Manual travel buffer")},
+            text={Column(Modifier.heightIn(max=330.dp).verticalScroll(rememberScrollState())){
+                Text("Choose how early to leave for timed events. Calendar doesn’t read your location or estimate travel traffic.",
+                    modifier=Modifier.padding(bottom=6.dp))
+                listOf(5,10,15,20,30,45,60,90,120).forEach{lead->
+                    Text("$lead minutes before",Modifier.fillMaxWidth().testTag("alerts-travel-lead-$lead")
+                        .clickable(role=Role.Button){draft=draft.copy(travelLead=lead);option=""}.padding(vertical=10.dp))
+                }
             }},confirmButton={TextButton(onClick={option=""}){Text("Cancel")}})
     }
     if(option=="quiet"){

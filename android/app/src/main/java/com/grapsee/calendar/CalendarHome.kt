@@ -270,7 +270,10 @@ internal fun CalendarHome(
                     )
                 }
                 Box(Modifier.size(42.dp,48.dp).clickable(role=Role.Button){showModeMenu=!showModeMenu}
-                    .testTag("calendar-view-menu-trigger").semantics { contentDescription="Switch calendar view" },
+                    .testTag("calendar-view-menu-trigger").semantics {
+                        contentDescription="Switch calendar view"
+                        customActions=listOf(CustomAccessibilityAction("Jump to Date") { showJump=true;true })
+                    },
                     contentAlignment=Alignment.CenterStart) {
                     Glyph(CalendarGlyph.CHEVRON,colors.secondary,Modifier.padding(start=4.dp).size(12.dp))
                 }
@@ -317,7 +320,14 @@ internal fun CalendarHome(
                     val selectedMode = mode == candidate
                     Box(
                         Modifier.weight(1f).heightIn(min = if (compactLabels) 44.dp else 34.dp)
-                            .selectable(selectedMode, role = Role.Tab) { mode = candidate }
+                            .selectable(selectedMode, role = Role.Tab) {
+                                if(selectedMode) showModeMenu=true else mode=candidate
+                            }
+                            .semantics {
+                                if(selectedMode) customActions=listOf(
+                                    CustomAccessibilityAction("Switch calendar view") { showModeMenu=true;true },
+                                )
+                            }
                             .testTag(when (candidate) {
                                 CalendarMode.THREE_DAY -> "three-day-tab"
                                 else -> "${candidate.name.lowercase(Locale.ROOT)}-tab"

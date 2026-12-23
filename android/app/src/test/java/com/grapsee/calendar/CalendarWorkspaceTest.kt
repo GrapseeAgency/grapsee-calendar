@@ -34,9 +34,15 @@ class CalendarWorkspaceTest {
     }
 
     @Test fun notificationSettingsRoundTripAndLegacyFilesDoNotEnableNotifications() {
-        val notice=NoticePreferences(30,5,480,true,10,false,1320,360,setOf("work"))
+        val notice=NoticePreferences(30,5,480,true,10,false,1320,360,setOf("work"),travelLead=20,digestMinute=510)
         val state=CalendarWorkspace(showWeekNumbers=true,notice=notice)
-        assertEquals(state,CalendarWorkspaceCodec.decode(CalendarWorkspaceCodec.encode(state)))
+        val encoded=CalendarWorkspaceCodec.encode(state)
+        assertEquals(state,CalendarWorkspaceCodec.decode(encoded))
+        val beforeNewAlerts=org.json.JSONObject(encoded).apply { getJSONObject("notice").apply { remove("travelLead");remove("digestMinute") } }
+        val olderNotice=CalendarWorkspaceCodec.decode(beforeNewAlerts.toString()).notice
+        assertNull(olderNotice.travelLead)
+        assertNull(olderNotice.digestMinute)
+        assertTrue(olderNotice.localEnabled)
         val earlier=org.json.JSONObject(CalendarWorkspaceCodec.encode(state)).apply {
             remove("notice");remove("weekNumbers")
         }

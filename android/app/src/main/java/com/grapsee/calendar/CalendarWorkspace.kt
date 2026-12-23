@@ -118,6 +118,8 @@ internal object CalendarWorkspaceCodec {
         .put("quietStart", prefs.quietStart ?: JSONObject.NULL)
         .put("quietEnd", prefs.quietEnd ?: JSONObject.NULL)
         .put("mutedCalendars", JSONArray(prefs.mutedCalendarIds.toList()))
+        .put("travelLead", prefs.travelLead ?: JSONObject.NULL)
+        .put("digestMinute", prefs.digestMinute ?: JSONObject.NULL)
 
     fun encode(next: CalendarWorkspace): String {
         validate(next)
@@ -153,7 +155,8 @@ internal object CalendarWorkspaceCodec {
             NoticePreferences(n.numOrNull("firstLead"), n.numOrNull("secondLead"), n.getInt("allDayMinute"),
                 n.getBoolean("localEnabled"), n.getInt("snoozeMinutes"), n.getBoolean("conflictWarning"),
                 n.numOrNull("quietStart"), n.numOrNull("quietEnd"),
-                n.getJSONArray("mutedCalendars").let { muted -> array(muted, muted::getString).toSet() })
+                n.getJSONArray("mutedCalendars").let { muted -> array(muted, muted::getString).toSet() },
+                travelLead=n.numOrNull("travelLead"), digestMinute=n.numOrNull("digestMinute"))
         } ?: NoticePreferences()
         return CalendarWorkspace(
             buckets, sets, data("hidden").let { array(it, it::getString).toSet() }, json.textOrNull("active"), templates,
@@ -170,6 +173,8 @@ internal object CalendarWorkspaceCodec {
         val notice = state.notice
         require(listOfNotNull(notice.firstLead, notice.secondLead).all { it in 0..10080 })
         require(notice.allDayMinute in 0..1439 && notice.snoozeMinutes in 1..120)
+        require(notice.travelLead == null || notice.travelLead in 1..1440)
+        require(notice.digestMinute == null || notice.digestMinute in 0..1439)
         require((notice.quietStart == null) == (notice.quietEnd == null))
         require(listOfNotNull(notice.quietStart, notice.quietEnd).all { it in 0..1439 })
         require(notice.mutedCalendarIds.all { it in ids })

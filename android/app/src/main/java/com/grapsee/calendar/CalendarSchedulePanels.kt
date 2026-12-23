@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -220,8 +221,8 @@ private fun zoneOffset(z: ZonedDateTime): String {
             }
             Spacer(Modifier.height(13.dp))
             ScheduleCard(colors) {
-                Row(Modifier.fillMaxWidth().clickable(role=Role.Switch){locked=!locked}
-                    .semantics { selected=locked;contentDescription="Lock event to specific time zone" }
+                Row(Modifier.fillMaxWidth().toggleable(value=locked,role=Role.Switch,onValueChange={locked=it})
+                    .semantics { contentDescription="Lock event to specific time zone" }
                     .testTag("time-zone-lock").padding(horizontal=10.dp,vertical=7.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

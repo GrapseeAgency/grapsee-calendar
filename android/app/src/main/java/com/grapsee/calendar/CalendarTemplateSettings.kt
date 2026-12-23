@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -279,7 +281,7 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     SettingsItem("Default Event Duration",if(state.defaultDuration==60)"1 hour" else lengthLabel(0,state.defaultDuration),c,action={choose="duration"})
                     SettingsItem("Time Zone Lock","Device local ($localZone)",c,null)
                     SettingsItem("Show Week Numbers",if(state.showWeekNumbers)"On" else "Off",c,
-                        action={onChange(state.copy(showWeekNumbers=!state.showWeekNumbers))},last=true)
+                        checked=state.showWeekNumbers,onToggle={onChange(state.copy(showWeekNumbers=it))},last=true)
                 }
                 SettingsGroup("APPEARANCE",c){
                     SettingsItem("Theme",when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"},c,action={choose="theme"})
@@ -291,7 +293,7 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"},marker=current?.category?.let(::templateColor))
                     SettingsItem("Default Alert Time",state.notice.firstLead?.let { "$it min before" } ?: "None",c,onAlerts)
                     SettingsItem("Second Alert",state.notice.secondLead?.let {"$it min before"} ?: "None",c,onAlerts)
-                    SettingsItem("Alerts & Notifications",if(state.notice.localEnabled)"Local alerts on" else "Off",c,onAlerts,last=true,badge=true)
+                    SettingsItem("Device Notifications",if(state.notice.localEnabled)"Local alerts on" else "Off",c,onAlerts,last=true,badge=true)
                 }
                 SettingsGroup("LOCAL DATA & PRIVACY",c){
                     SettingsItem("Local Storage","On device ($capacity)",c,null)
@@ -330,8 +332,12 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
         Column(Modifier.fillMaxWidth().shadow(1.dp,libraryShape).clip(libraryShape).background(c.card).border(.7.dp,c.outline,libraryShape),content=content)
     }
 }
-@Composable private fun SettingsItem(label:String,value:String,c:LibraryColors,action:(()->Unit)?=null,last:Boolean=false,marker:Color?=null,disabledToggle:Boolean=false,badge:Boolean=false){
-    BoxWithConstraints(Modifier.fillMaxWidth().then(if(action!=null)Modifier.clickable(onClick=action) else Modifier)){
+@Composable private fun SettingsItem(label:String,value:String,c:LibraryColors,action:(()->Unit)?=null,last:Boolean=false,marker:Color?=null,badge:Boolean=false,checked:Boolean?=null,onToggle:((Boolean)->Unit)?=null){
+    BoxWithConstraints(Modifier.fillMaxWidth().then(when{
+        checked!=null && onToggle!=null -> Modifier.toggleable(checked,role=Role.Switch,onValueChange=onToggle)
+        action!=null -> Modifier.clickable(onClick=action)
+        else -> Modifier
+    })){
         val valueCap=maxWidth*.54f
         Row(Modifier.fillMaxWidth().heightIn(min=28.3.dp).padding(horizontal=11.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
             Text(label,Modifier.weight(1f),fontSize=12.sp,lineHeight=15.sp,color=c.ink)
@@ -339,11 +345,10 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
             if(marker!=null) {
                 Box(Modifier.size(9.dp).background(marker,CircleShape));Spacer(Modifier.width(5.dp))
             }
-            if(disabledToggle){
-                Text(value,fontSize=10.sp,lineHeight=13.sp,color=c.secondary,modifier=Modifier.widthIn(max=valueCap))
-                Spacer(Modifier.width(5.dp))
-                Box(Modifier.size(29.dp,17.dp).semantics{contentDescription="Week numbers unavailable"}.clip(CircleShape).background(c.outline),contentAlignment=Alignment.CenterStart){
-                    Box(Modifier.padding(start=2.dp).size(13.dp).background(c.card,CircleShape))
+            if(checked!=null){
+                Box(Modifier.size(29.dp,17.dp).clip(CircleShape).background(if(checked)c.blue else c.outline),
+                    contentAlignment=if(checked)Alignment.CenterEnd else Alignment.CenterStart){
+                    Box(Modifier.padding(2.dp).size(13.dp).background(Color.White,CircleShape))
                 }
             } else {
                 Text(value,modifier=Modifier.widthIn(max=valueCap).then(if(badge)Modifier.clip(RoundedCornerShape(4.dp)).background(c.bg).padding(horizontal=5.dp,vertical=2.dp) else Modifier),
