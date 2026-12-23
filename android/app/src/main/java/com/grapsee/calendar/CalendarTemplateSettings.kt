@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,10 +28,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -39,11 +42,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
-private data class LibraryColors(val bg:Color,val card:Color,val outline:Color,val ink:Color,val secondary:Color,val blue:Color,val chip:Color)
+private data class LibraryColors(val bg:Color,val card:Color,val outline:Color,val ink:Color,val secondary:Color,val blue:Color,val chip:Color,val field:Color,val toolbar:Color)
 @Composable private fun libraryColors():LibraryColors =
     if (MaterialTheme.colorScheme.background.luminance() < .2f)
-        LibraryColors(Color(0xff17191d),Color(0xff25282e),Color(0xff40434a),Color(0xfff2f1ec),Color(0xffc5c4bd),Color(0xffbdd0ff),Color(0xff283958))
-    else LibraryColors(Color(0xfffaf9f4),Color(0xfffdfcf8),Color(0xffdcd9d1),Color(0xff161714),Color(0xff565550),Color(0xff2858aa),Color(0xffe8edf9))
+        LibraryColors(Color(0xff17191d),Color(0xff25282e),Color(0xff40434a),Color(0xfff2f1ec),Color(0xffc5c4bd),Color(0xffbdd0ff),Color(0xff283958),Color(0xff25282e),Color(0xff25282e))
+    else LibraryColors(Color(0xfff8f5f0),Color(0xfffcfbf7),Color(0xffd9d5cc),Color(0xff10110f),Color(0xff595750),Color(0xff2858aa),Color(0xffe3eafa),Color.White,Color(0xfffbfaf6))
 private val libraryShape = RoundedCornerShape(10.dp)
 private fun templateColor(c:EventCategory)= when(c) {
     EventCategory.WORK -> Color(0xff3569d7)
@@ -65,16 +68,16 @@ private fun lengthLabel(start:Int?,end:Int?):String {
             "back" -> { line(.62f,.13f,.28f,.5f);line(.28f,.5f,.62f,.87f) }
             "next" -> { line(.35f,.20f,.68f,.5f);line(.68f,.5f,.35f,.80f) }
             "search" -> { drawCircle(color,.29f*x,Offset(.40f*x,.40f*y),style=Stroke(w));line(.60f,.60f,.88f,.88f) }
-            "profile" -> { drawCircle(color,.16f*x,Offset(.5f*x,.30f*y));drawOval(color,Offset(.19f*x,.53f*y),androidx.compose.ui.geometry.Size(.62f*x,.34f*y)) }
+            "profile" -> { drawCircle(color,.15f*x,Offset(.5f*x,.32f*y),style=Stroke(w));drawArc(color,180f,180f,false,Offset(.17f*x,.48f*y),androidx.compose.ui.geometry.Size(.66f*x,.50f*y),style=Stroke(w)) }
             "menu" -> { listOf(.18f,.5f,.82f).forEach{drawCircle(color,1.2.dp.toPx(),Offset(.5f*x,it*y))} }
             else -> {line(.5f,.1f,.5f,.9f);line(.1f,.5f,.9f,.5f)}
         }
     }
 }
 @Composable private fun LibraryHeader(title:String, colors:LibraryColors,onBack:()->Unit,action:String?=null,onAction:()->Unit={},onSettings:(()->Unit)?=null) {
-    Row(Modifier.fillMaxWidth().heightIn(min=45.dp).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
-        Box(Modifier.size(30.dp).clickable(onClick=onBack).semantics{ contentDescription="Back" },contentAlignment=Alignment.Center){LibraryGlyph("back",colors.secondary)}
-        Text(title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=18.sp,color=colors.ink,letterSpacing=(-.3).sp)
+    Row(Modifier.fillMaxWidth().background(colors.toolbar).heightIn(min=45.dp).padding(start=8.dp,end=13.dp),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.size(width=33.dp,height=44.dp).clickable(onClick=onBack).semantics{ contentDescription="Back" },contentAlignment=Alignment.Center){LibraryGlyph("back",colors.secondary)}
+        Text(title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=17.sp,color=colors.ink,letterSpacing=(-.3).sp)
         if(action!=null){ Row(Modifier.clickable(onClick=onAction).padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
             LibraryGlyph("plus",colors.blue,Modifier.size(14.dp)); Spacer(Modifier.width(6.dp));Text(action,fontSize=12.sp,color=colors.blue)
         }}
@@ -86,8 +89,8 @@ private fun lengthLabel(start:Int?,end:Int?):String {
 }
 @Composable private fun LibraryFooter(label:String,colors:LibraryColors,onClick:()->Unit){
     HorizontalDivider(color=colors.outline,thickness=.65.dp)
-    Row(Modifier.fillMaxWidth().padding(horizontal=13.dp,vertical=10.dp).shadow(1.dp,libraryShape).clip(libraryShape)
-        .background(colors.card).border(.65.dp,colors.outline,libraryShape).clickable(onClick=onClick)
+    Row(Modifier.fillMaxWidth().background(colors.toolbar).padding(horizontal=13.dp,vertical=10.dp).shadow(1.dp,libraryShape).clip(libraryShape)
+        .background(colors.field).border(.65.dp,colors.outline,libraryShape).clickable(onClick=onClick)
         .heightIn(min=34.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
         LibraryGlyph("plus",colors.secondary,Modifier.size(14.dp)); Spacer(Modifier.width(9.dp));Text(label,color=colors.secondary,fontSize=12.sp)
     }
@@ -97,13 +100,13 @@ private fun lengthLabel(start:Int?,end:Int?):String {
         .semantics{contentDescription=label},contentAlignment=Alignment.Center){ LibraryGlyph("plus",Color.White,Modifier.size(19.dp)) }
 }
 @Composable private fun LibrarySection(s:String,colors:LibraryColors){
-    Text(s,Modifier.fillMaxWidth().padding(top=5.dp,bottom=7.dp),fontSize=11.sp,color=colors.secondary)
+    Text(s,Modifier.fillMaxWidth().padding(top=5.dp,bottom=6.dp),fontSize=11.sp,lineHeight=14.sp,color=colors.secondary)
 }
 @Composable private fun LibraryChip(s:String,selected:Boolean,c:LibraryColors,onClick:()->Unit){
     val shape=RoundedCornerShape(18.dp)
     Text(s,Modifier.clip(shape).background(if(selected)c.chip else c.card)
-        .then(if(selected)Modifier else Modifier.border(.65.dp,c.outline,shape)).clickable(onClick=onClick).padding(horizontal=10.dp,vertical=5.dp),
-        fontSize=11.sp,color=if(selected)c.blue else c.ink)
+        .then(if(selected)Modifier else Modifier.border(.65.dp,c.outline,shape)).clickable(onClick=onClick).padding(horizontal=10.dp,vertical=4.dp),
+        fontSize=11.sp,lineHeight=15.sp,color=if(selected)c.blue else c.ink)
 }
 
 @Composable
@@ -124,11 +127,12 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
     BackHandler(onBack=onBack)
     Column(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing).testTag("event-templates")){
         LibraryHeader("Event Templates",c,onBack,"Create",create,onSettings)
-        Column(Modifier.padding(horizontal=13.dp,vertical=12.dp)){
-            Row(Modifier.fillMaxWidth().clip(libraryShape).background(c.card).border(.7.dp,c.outline,libraryShape).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.fillMaxWidth().background(c.toolbar).padding(horizontal=13.dp,vertical=13.dp)){
+            Row(Modifier.fillMaxWidth().heightIn(min=34.dp).shadow(1.dp,libraryShape).clip(libraryShape).background(c.field).border(.7.dp,c.outline,libraryShape).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
                 LibraryGlyph("search",c.secondary,Modifier.size(15.dp))
-                TextField(query,{query=it},Modifier.weight(1f).heightIn(min=35.dp),singleLine=true,placeholder={Text("Search templates...",fontSize=12.sp)},
-                    colors=TextFieldDefaults.colors(focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
+                Spacer(Modifier.width(7.dp))
+                BasicTextField(query,{query=it},Modifier.weight(1f).padding(vertical=7.dp).semantics{contentDescription="Search templates"},singleLine=true,textStyle=TextStyle(fontSize=12.sp,lineHeight=16.sp,color=c.ink),
+                    decorationBox={inner -> Box{if(query.isEmpty())Text("Search templates...",fontSize=12.sp,lineHeight=16.sp,color=c.secondary);inner()}})
             }
             Row(Modifier.padding(top=10.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
                 listOf("All","Work","Personal","Focus","Recent").forEach { v -> LibraryChip(v,v==filter,c){filter=v} }
@@ -136,7 +140,7 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
         }
         HorizontalDivider(color=c.outline,thickness=.7.dp)
         Box(Modifier.weight(1f)){
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=13.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=13.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(frequent.isNotEmpty()){
                     LibrarySection("FREQUENTLY USED (${frequent.size})",c)
                     frequent.forEach { t -> TemplateCard(t,c,true,{onUse(t)},{editing=t;showEditor=true},{onChange(state.copy(templates=state.templates+t.copy(id=UUID.randomUUID().toString(),title=(t.title+" copy").take(160),uses=0)))},{deleteTarget=t}) }
@@ -160,15 +164,15 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
 @Composable private fun TemplateCard(t:CalendarTemplate,c:LibraryColors,emphasized:Boolean,onUse:()->Unit,onEdit:()->Unit,onCopy:()->Unit,onDelete:()->Unit){
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().shadow(1.dp,libraryShape).clip(libraryShape).background(c.card).border(.75.dp,c.outline,libraryShape)
-        .height(IntrinsicSize.Min).padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.Top){
-        if(emphasized) Box(Modifier.padding(top=2.dp,end=7.dp).width(3.dp).fillMaxHeight().background(templateColor(t.category),libraryShape))
+        .heightIn(min=58.dp).height(IntrinsicSize.Min).padding(horizontal=7.dp,vertical=11.dp),verticalAlignment=Alignment.Top){
+        if(emphasized) Box(Modifier.padding(top=2.dp,end=7.dp).width(3.5.dp).fillMaxHeight().background(templateColor(t.category),libraryShape))
         Column(Modifier.weight(1f).clickable(onClick=onEdit).padding(start=if(emphasized)0.dp else 4.dp)){
             Text(buildAnnotatedString{withStyle(SpanStyle(color=c.ink,fontWeight=FontWeight.SemiBold)){append(t.title)};withStyle(SpanStyle(color=c.secondary)){append(" • "+lengthLabel(t.start,t.end))}},fontSize=13.sp,lineHeight=17.sp)
-            Text(listOfNotNull(t.category.label,t.start?.let { s -> t.end?.let { e -> clockLabel(s)+" – "+clockLabel(e) } },t.location.takeIf{it.isNotBlank()}).joinToString(" • "),fontSize=11.sp,lineHeight=15.sp,color=c.secondary,modifier=Modifier.padding(top=4.dp))
-            if(t.notes.isNotBlank() || t.url.isNotBlank()) Text("Includes: "+listOf(t.notes,t.url).filter{it.isNotBlank()}.joinToString(" • "),fontSize=11.sp,color=c.secondary,lineHeight=15.sp,modifier=Modifier.padding(top=5.dp),maxLines=2)
+            Text(listOfNotNull(t.category.label,t.start?.let { s -> t.end?.let { e -> clockLabel(s)+" – "+clockLabel(e) } },t.location.takeIf{it.isNotBlank()}).joinToString(" • "),fontSize=11.sp,lineHeight=15.sp,color=c.secondary,modifier=Modifier.padding(top=3.dp))
+            if(t.notes.isNotBlank() || t.url.isNotBlank()) Text("▤  Includes: "+listOf(t.notes,t.url).filter{it.isNotBlank()}.joinToString(" • "),fontSize=11.sp,color=c.secondary,lineHeight=15.sp,modifier=Modifier.padding(top=5.dp),maxLines=2)
         }
-        Text("Use",Modifier.padding(start=7.dp).clip(RoundedCornerShape(6.dp)).background(c.chip).clickable(onClick=onUse).padding(horizontal=8.dp,vertical=4.dp),fontSize=11.sp,color=c.blue,fontWeight=FontWeight.Medium)
-        Box(Modifier.size(25.dp).clickable{menu=true}.semantics{contentDescription="Template options"},contentAlignment=Alignment.Center){
+        Text("Use",Modifier.padding(start=7.dp).clip(RoundedCornerShape(6.dp)).background(c.chip).clickable(onClick=onUse).padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,lineHeight=13.sp,color=c.blue,fontWeight=FontWeight.Medium)
+        Box(Modifier.size(width=29.dp,height=25.dp).clickable{menu=true}.semantics{contentDescription="Template options"},contentAlignment=Alignment.Center){
             LibraryGlyph("menu",c.secondary,Modifier.size(13.dp))
             DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                 DropdownMenuItem(text={Text("Edit")},onClick={menu=false;onEdit()})
@@ -237,7 +241,7 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     SettingsItem("Time Format",if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)",c,action={choose="time"})
                     SettingsItem("Default Event Duration",lengthLabel(0,state.defaultDuration),c,action={choose="duration"})
                     SettingsItem("Time Zone Lock","Device local ($localZone)",c,null)
-                    SettingsItem("Show Week Numbers","Unavailable",c,null,last=true)
+                    SettingsItem("Show Week Numbers","Unavailable",c,null,last=true,disabledToggle=true)
                 }
                 SettingsGroup("APPEARANCE",c){
                     SettingsItem("Theme",when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"},c,action={choose="theme"})
@@ -246,10 +250,10 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     SettingsItem("Color Palette","Cobalt & Soft Tones",c,null,last=true)
                 }
                 SettingsGroup("DEFAULTS & NOTIFICATIONS",c){
-                    SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"})
+                    SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"},marker=current?.category?.let(::templateColor))
                     SettingsItem("Default Alert Time","Unavailable",c,null)
                     SettingsItem("Second Alert","Unavailable",c,null)
-                    SettingsItem("Device Notifications","Not scheduled",c,null,last=true)
+                    SettingsItem("Device Notifications","Not scheduled",c,null,last=true,badge=true)
                 }
                 SettingsGroup("LOCAL DATA & PRIVACY",c){
                     SettingsItem("Local Storage","On device ($capacity)",c,null)
@@ -287,12 +291,25 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
         Column(Modifier.fillMaxWidth().shadow(1.dp,libraryShape).clip(libraryShape).background(c.card).border(.7.dp,c.outline,libraryShape),content=content)
     }
 }
-@Composable private fun SettingsItem(label:String,value:String,c:LibraryColors,action:(()->Unit)?=null,last:Boolean=false){
+@Composable private fun SettingsItem(label:String,value:String,c:LibraryColors,action:(()->Unit)?=null,last:Boolean=false,marker:Color?=null,disabledToggle:Boolean=false,badge:Boolean=false){
     Row(Modifier.fillMaxWidth().then(if(action!=null)Modifier.clickable(onClick=action) else Modifier)
-        .heightIn(min=28.dp).padding(horizontal=11.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+        .heightIn(min=28.dp).padding(horizontal=11.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
         Text(label,Modifier.weight(1f),fontSize=12.sp,lineHeight=15.sp,color=c.ink)
-        Text(value,fontSize=11.5.sp,color=c.secondary,lineHeight=15.sp)
-        if(action!=null){Spacer(Modifier.width(7.dp));LibraryGlyph("next",c.secondary,Modifier.size(12.dp))}
+        Spacer(Modifier.width(8.dp))
+        if(marker!=null) {
+            Box(Modifier.size(9.dp).background(marker,CircleShape));Spacer(Modifier.width(5.dp))
+        }
+        if(disabledToggle){
+            Box(Modifier.size(29.dp,17.dp).semantics{contentDescription="Week numbers unavailable"}.clip(CircleShape).background(c.outline),contentAlignment=Alignment.CenterStart){
+                Box(Modifier.padding(start=2.dp).size(13.dp).background(c.card,CircleShape))
+            }
+        } else {
+            Text(value,modifier=Modifier.weight(1f,fill=false).then(if(badge)Modifier.clip(RoundedCornerShape(4.dp)).background(c.bg).padding(horizontal=5.dp,vertical=2.dp) else Modifier),
+                fontSize=11.5.sp,color=c.secondary,lineHeight=15.sp,textAlign=TextAlign.End)
+            Spacer(Modifier.width(7.dp))
+            if(action!=null)LibraryGlyph("next",c.secondary.copy(alpha=.68f),Modifier.size(11.dp))
+            else Spacer(Modifier.width(11.dp))
+        }
     }
     if(!last)HorizontalDivider(Modifier.padding(start=11.dp),thickness=.55.dp,color=c.outline)
 }

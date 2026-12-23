@@ -120,6 +120,8 @@ private fun CalendarScreen(
     var draftMinute by rememberSaveable { mutableStateOf<Int?>(null) }
     var draftText by rememberSaveable { mutableStateOf("") }
     var draftTemplate by rememberSaveable { mutableStateOf<String?>(null) }
+    var templateDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingTemplate by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicateOf by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -188,6 +190,22 @@ private fun CalendarScreen(
                     error = it.message?.takeIf(String::isNotBlank) ?: "Could not save these settings."
                 }
         }
+    }
+    fun applyTemplate(template: CalendarTemplate) {
+        val inEditor = current == "templates" && routes.size >= 2 && routes[routes.lastIndex - 1] == "editor"
+        if (inEditor) {
+            draftDayKey = templateDate ?: draftDayKey
+            back()
+        } else newDraft(day)
+        // Reset the fields only after an explicit choice; keep editorId and identity
+        // when applying to an existing draft rather than creating another event.
+        stateHolder.removeState("editor")
+        duplicateOf = null
+        draftTemplate = template.id
+        templateDate = null
+        pendingTemplate = null
+        val count = if (template.uses == Int.MAX_VALUE) Int.MAX_VALUE else template.uses + 1
+        updateWorkspace(workspace.copy(templates = listOf(template.copy(uses = count)) + workspace.templates.filterNot { it.id == template.id }))
     }
     fun persist(next: List<Entry>, then: () -> Unit) {
         if (!ready || busy) return
@@ -266,15 +284,9 @@ private fun CalendarScreen(
                     "templates" -> CalendarTemplatesScreen(
                         workspace, ::updateWorkspace, ::back,
                         { template ->
-                            val updated = template.copy(uses = if (template.uses == Int.MAX_VALUE) Int.MAX_VALUE else template.uses + 1)
-                            updateWorkspace(workspace.copy(templates = listOf(updated) + workspace.templates.filterNot { it.id == updated.id }))
-                            if (routes.size >= 2 && routes[routes.lastIndex - 1] == "editor") back()
-                            else newDraft(day)
-                            stateHolder.removeState("editor")
-                            editorId = null
-                            draftId = UUID.randomUUID().toString()
-                            duplicateOf = null
-                            draftTemplate = template.id
+                            if (routes.size >= 2 && routes[routes.lastIndex - 1] == "editor")
+                                pendingTemplate = template.id
+                            else applyTemplate(template)
                         }, { push("settings") },
                     )
                     "settings" -> CalendarSettingsScreen(
@@ -299,7 +311,7 @@ private fun CalendarScreen(
                         val template = workspace.templates.firstOrNull { it.id == draftTemplate }
                         val copied = data.firstOrNull { it.id == duplicateOf }
                         val start = draftMinute
-                        val seed = saved ?: template?.draft(targetDay, draftId)
+                        val seed = template?.draft(targetDay, saved?.id ?: draftId) ?: saved
                             ?: copied?.copy(id = draftId, title = (copied.title.take(153) + " copy"))
                             ?: Entry(draftId, draftText, targetDay, start,
                                 start?.let { (it + workspace.defaultDuration).coerceAtMost(1439) },
@@ -312,12 +324,28 @@ private fun CalendarScreen(
                                     dayKey = event.day.toString()
                                     if (saved != null) { detailId = event.id; back() } else home()
                                 }
-                            }, onTemplates = { push("templates") }, onSettings = { push("settings") },
+                            }, onTemplates = { selected ->
+                                templateDate = selected.toString()
+                                push("templates")
+                            }, onSettings = { push("settings") },
                         )
                     }
                 }
             }
 
+            pendingTemplate?.let { id ->
+                workspace.templates.firstOrNull { it.id == id }?.let { template ->
+                    AlertDialog(
+                        onDismissRequest = { pendingTemplate = null },
+                        title = { Text("Replace draft fields?") },
+                        text = {
+                            Text("Use “${template.title}” for this draft? Your selected date stays the same. The title, time, calendar, location, link and notes will be replaced. Nothing is saved until you tap Save.")
+                        },
+                        confirmButton = { TextButton(onClick = { applyTemplate(template) }) { Text("Replace fields") } },
+                        dismissButton = { TextButton(onClick = { pendingTemplate = null }) { Text("Keep draft") } },
+                    )
+                }
+            }
             removing?.let { id ->
                 AlertDialog(onDismissRequest = { if (!busy) removing = null },
                     title = { Text("Delete this event?") }, text = { Text("It will be removed from this device.") },

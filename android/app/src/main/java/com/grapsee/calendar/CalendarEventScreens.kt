@@ -21,12 +21,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -67,7 +70,7 @@ private val eventDark = EventPaper(Color(0xff17191d), Color(0xff1e2025), Color(0
 private val fullEventDate = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu")
 private val compactEventDate = DateTimeFormatter.ofPattern("EEEE, MMM d, uuuu")
 private val compactWhen = DateTimeFormatter.ofPattern("h:mm a")
-private val eventInset = 14.dp
+private val eventInset = 13.5.dp
 private val eventRadius = RoundedCornerShape(10.dp)
 private fun eventHours(minute: Int): String = "%02d:%02d".format(Locale.ROOT, minute / 60, minute % 60)
 private fun eventDuration(minutes: Int): String = listOfNotNull(
@@ -170,10 +173,11 @@ private fun PaperText(text: String, paper: EventPaper, strong: Boolean = false, 
 }
 
 @Composable
-private fun PaperSection(paper: EventPaper, icon: EventMark, content: @Composable ColumnScope.() -> Unit) {
-    PaperCard(paper) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun PaperSection(paper: EventPaper, icon: EventMark, minHeight: Dp = 0.dp,
+    content: @Composable ColumnScope.() -> Unit) {
+    PaperCard(paper, Modifier.heightIn(min = minHeight)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.5.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             EventIcon(icon, paper.muted, Modifier.padding(top = 1.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
         }
@@ -199,6 +203,32 @@ private fun PaperAction(text: String, modifier: Modifier = Modifier, color: Colo
 }
 
 @Composable
+private fun EventHeaderOffset() {
+    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    Spacer(Modifier.height((41.5.dp - safeTop).coerceIn(0.dp, 24.dp)))
+}
+
+@Composable
+private fun CalendarPill(label: String, color: Color, fill: Color, dot: Color? = null,
+    onSelect: (() -> Unit)? = null, enabled: Boolean = true) {
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).background(fill)
+        .then(if (onSelect != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onSelect) else Modifier)
+        .padding(horizontal = 7.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (dot != null) Spacer(Modifier.size(6.dp).background(dot, CircleShape))
+        Text(label, color = color, fontSize = 10.5.sp, lineHeight = 15.sp, letterSpacing = 0.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun stripeName(category: EventCategory) = when (category) {
+    EventCategory.WORK -> "Cobalt Blue"
+    EventCategory.PERSONAL -> "Leaf Green"
+    EventCategory.FOCUS -> "Iris Purple"
+    EventCategory.GENERAL -> "Stone Gray"
+}
+
+@Composable
 private fun EventAvatar(paper: EventPaper, onSettings: () -> Unit) {
     Box(Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings)
         .semantics { contentDescription = "Settings" }, contentAlignment = Alignment.Center) {
@@ -219,7 +249,8 @@ internal fun CalendarEventDetail(
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().testTag("event-detail").background(paper.root)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(horizontal = 10.dp),
+        EventHeaderOffset()
+        Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(start = 9.dp, end = 9.5.dp),
             verticalAlignment = Alignment.CenterVertically) {
             PaperAction("", Modifier.sizeIn(minHeight = 39.dp).semantics { contentDescription = "Back" },
                 paper.muted, Color.Transparent, onBack, icon = EventMark.BACK)
@@ -231,24 +262,19 @@ internal fun CalendarEventDetail(
         HorizontalDivider(thickness = 0.75.dp, color = paper.border)
         Box(Modifier.weight(1f).fillMaxWidth().background(paper.well)) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = eventInset, end = eventInset, top = 14.dp, bottom = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PaperCard(paper) {
+                .padding(start = eventInset, end = eventInset, top = 14.5.dp, bottom = 3.dp),
+                verticalArrangement = Arrangement.spacedBy(10.5.dp)) {
+                PaperCard(paper, Modifier.padding(bottom = 4.dp).heightIn(min = 76.dp)) {
                     Box(Modifier.matchParentSize()) {
                         Spacer(Modifier.fillMaxHeight().width(4.dp).background(eventStripe(event.category)))
                     }
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(start = 18.dp, end = 12.dp, top = 13.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         PaperText(event.title, paper, strong = true, size = 18)
-                        Row(Modifier.clip(CircleShape).background(paper.blueTint).padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Spacer(Modifier.size(6.dp).background(eventStripe(event.category), CircleShape))
-                            Text(calendar, color = paper.blue, fontSize = 10.5.sp, lineHeight = 14.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        CalendarPill(calendar, paper.blue, paper.blueTint, eventStripe(event.category))
                     }
                 }
-                PaperSection(paper, EventMark.CALENDAR) {
+                PaperSection(paper, EventMark.CALENDAR, 95.dp) {
                     PaperText(event.day.format(fullEventDate), paper, strong = true, size = 13)
                     if (event.start != null && event.end != null) {
                         PaperText(eventHours(event.start) + " – " + eventHours(event.end), paper, strong = true, size = 17)
@@ -256,7 +282,7 @@ internal fun CalendarEventDetail(
                     } else PaperText("All day", paper, strong = true, size = 17)
                     PaperText("Local time • ${zoneFor(event)} • Stored on this device", paper, muted = true, size = 11)
                 }
-                if (event.location.isNotBlank() || event.url.isNotBlank()) PaperSection(paper, EventMark.PIN) {
+                if (event.location.isNotBlank() || event.url.isNotBlank()) PaperSection(paper, EventMark.PIN, 71.dp) {
                     if (event.location.isNotBlank()) PaperText(event.location, paper, strong = true, size = 13)
                     if (event.url.isNotBlank()) {
                         val uri = Uri.parse(event.url)
@@ -273,30 +299,36 @@ internal fun CalendarEventDetail(
                         if (linkError) PaperText("No browser could open this link.", paper, muted = true, size = 11)
                     }
                 }
-                PaperSection(paper, EventMark.NOTES) {
+                PaperSection(paper, EventMark.NOTES, 106.dp) {
                     PaperText("Notes", paper, strong = true, size = 13)
                     PaperText(event.notes.ifBlank { "No notes." }, paper, muted = event.notes.isBlank())
                 }
-                PaperSection(paper, EventMark.REPEAT) {
+                PaperSection(paper, EventMark.REPEAT, 73.dp) {
                     PaperText("Repeat", paper, strong = true, size = 13)
                     PaperText("Does not repeat", paper)
+                    PaperText("This event occurs once.", paper, muted = true, size = 11)
                 }
-                PaperSection(paper, EventMark.BELL) {
+                PaperSection(paper, EventMark.BELL, 90.dp) {
                     PaperText("Alerts", paper, strong = true, size = 13)
-                    PaperText("No device alerts are scheduled.", paper, muted = true)
+                    PaperText("No alerts", paper)
+                    PaperText("Calendar does not schedule device notifications.", paper, muted = true, size = 11)
                 }
-                PaperSection(paper, EventMark.CALENDAR) {
+                PaperSection(paper, EventMark.CALENDAR, 59.dp) {
                     PaperText("Calendar: $calendar", paper, strong = true, size = 13)
-                    PaperText("Stored on this device", paper, muted = true, size = 11)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CalendarPill("Color: ${stripeName(event.category)}", paper.blue, paper.blueTint)
+                        CalendarPill("Stored locally", paper.muted, paper.chip)
+                    }
                 }
                 Row(Modifier.padding(end = 52.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     PaperAction("Delete Event", Modifier.testTag("event-delete"), paper.red, paper.card, onDelete, border = paper.border)
                     PaperAction("Duplicate", Modifier.testTag("event-duplicate"), paper.ink, paper.card, onDuplicate, border = paper.border)
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(1.dp))
             }
             Box(Modifier.align(Alignment.BottomEnd).padding(end = eventInset, bottom = 12.dp)
-                .size(43.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(Color(0xff315fd4))
+                .size(42.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(Color(0xff315fd4))
                 .clickable(role = Role.Button, onClick = onQuickAdd).semantics { contentDescription = "New event" },
                 contentAlignment = Alignment.Center) { EventIcon(EventMark.PLUS, Color.White) }
         }
@@ -310,8 +342,18 @@ private fun EventFooter(label: String, paper: EventPaper, enabled: Boolean, tag:
     icon: EventMark? = null, click: () -> Unit) {
     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
     Box(Modifier.fillMaxWidth().imePadding().padding(horizontal = eventInset, vertical = 9.dp)) {
-        PaperAction(label, Modifier.fillMaxWidth().heightIn(min = 34.dp).testTag(tag), paper.ink,
-            paper.card, click, enabled = enabled, border = paper.border, icon = icon)
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).shadow(0.75.dp, eventRadius)
+            .clip(eventRadius).background(paper.card).border(0.75.dp, paper.border, eventRadius)
+            .clickable(enabled = enabled, role = Role.Button, onClick = click).testTag(tag)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (icon == null) Arrangement.Center else Arrangement.Start) {
+            if (icon != null) {
+                EventIcon(icon, paper.muted)
+                Spacer(Modifier.width(7.dp))
+            }
+            PaperText(label, paper, strong = icon == null, muted = icon != null)
+        }
     }
 }
 
@@ -340,11 +382,11 @@ private fun FormInput(value: String, change: (String) -> Unit, hint: String, tag
 @Composable
 internal fun CalendarEventForm(
     event: Entry?, initial: Entry, calendars: List<CalendarBucket>, busy: Boolean,
-    onCancel: () -> Unit, onSave: (Entry) -> Unit, onTemplates: () -> Unit, onSettings: () -> Unit,
+    onCancel: () -> Unit, onSave: (Entry) -> Unit, onTemplates: (LocalDate) -> Unit, onSettings: () -> Unit,
 ) {
     val paper = if (calendarDarkTheme()) eventDark else eventLight
     val context = LocalContext.current
-    val seed = event ?: initial
+    val seed = initial
     var title by rememberSaveable(seed.id, seed.title) { mutableStateOf(seed.title) }
     var dateText by rememberSaveable(seed.id, seed.day) { mutableStateOf(seed.day.toString()) }
     var allDay by rememberSaveable(seed.id, seed.start) { mutableStateOf(seed.start == null) }
@@ -355,10 +397,11 @@ internal fun CalendarEventForm(
     var notes by rememberSaveable(seed.id, seed.notes) { mutableStateOf(seed.notes) }
     var category by rememberSaveable(seed.id, seed.category) { mutableStateOf(seed.category) }
     var calendarId by rememberSaveable(seed.id, seed.calendarId) { mutableStateOf(seed.calendarId) }
-    var options by rememberSaveable(seed.id) { mutableStateOf(seed.url.isNotBlank()) }
+    var options by rememberSaveable(seed.id) { mutableStateOf(false) }
     var issue by rememberSaveable(seed.id) { mutableStateOf<String?>(null) }
     val day = LocalDate.parse(dateText)
     val chosenCalendar = calendars.firstOrNull { it.id == calendarId }
+        ?: calendars.firstOrNull { it.category == category }
 
     fun save() {
         if (busy) return
@@ -384,6 +427,7 @@ internal fun CalendarEventForm(
     BackHandler(enabled = !busy, onBack = onCancel)
     Column(Modifier.fillMaxSize().testTag("event-form").background(paper.root)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
+        EventHeaderOffset()
         Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -401,11 +445,11 @@ internal fun CalendarEventForm(
         }
         HorizontalDivider(thickness = 0.75.dp, color = paper.border)
         Column(Modifier.weight(1f).fillMaxWidth().background(paper.well)
-            .verticalScroll(rememberScrollState()).padding(start = eventInset, end = eventInset, top = 14.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PaperCard(paper) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            .verticalScroll(rememberScrollState()).padding(start = eventInset, end = eventInset, top = 14.5.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.5.dp)) {
+            PaperCard(paper, Modifier.heightIn(min = 82.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     FormInput(title, { if (it.length <= 160) { title = it; issue = null } },
                         "Title", "event-title", paper, enabled = !busy, title = true)
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
@@ -414,22 +458,24 @@ internal fun CalendarEventForm(
                         val shown = if (calendars.isEmpty()) EventCategory.entries.map { Triple(null, it.label, it) }
                             else calendars.map { Triple(it.id, it.name, it.category) }
                         shown.forEach { (id, name, type) ->
-                            val selected = if (calendarId != null && id != null) calendarId == id
-                                else type == category && (id == null || chosenCalendar == null)
-                            PaperAction(name, Modifier.semantics {
-                                this.contentDescription = if (selected) "$name, selected" else name
-                            }, if (selected) paper.blue else paper.ink, if (selected) paper.blueTint else paper.chip,
-                                { calendarId = id; category = type; issue = null }, enabled = !busy)
+                            val selected = if (id == null) type == category else chosenCalendar?.id == id
+                            CalendarPill(name, if (selected) paper.blue else paper.ink,
+                                if (selected) paper.blueTint else paper.chip,
+                                if (selected) eventStripe(type) else null,
+                                onSelect = { calendarId = id; category = type; issue = null }, enabled = !busy)
                         }
                     }
                 }
             }
-            PaperCard(paper) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+            PaperCard(paper, Modifier.heightIn(min = if (allDay) 126.dp else 185.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 39.dp), verticalAlignment = Alignment.CenterVertically) {
                         PaperText("All-day", paper, strong = true, modifier = Modifier.weight(1f))
                         Switch(checked = allDay, onCheckedChange = { allDay = it; issue = null }, enabled = !busy,
-                            modifier = Modifier.testTag("event-all-day").semantics { contentDescription = "All-day" })
+                            modifier = Modifier.scale(0.83f).testTag("event-all-day")
+                                .semantics { contentDescription = "All-day" },
+                            colors = SwitchDefaults.colors(uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = paper.border, uncheckedBorderColor = Color.Transparent))
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                     TimeFormRow("Starts", day, if (allDay) null else start, "event-start", paper,
@@ -439,47 +485,63 @@ internal fun CalendarEventForm(
                         TimeFormRow("Ends", day, end, "event-end", paper, enabled = !busy,
                             chooseDate = null, chooseTime = { pickTime(end) { end = it } })
                         if (end > start) PaperText(eventDuration(end - start), paper, muted = true,
-                            modifier = Modifier.align(Alignment.End).padding(bottom = 4.dp), size = 10)
+                            modifier = Modifier.align(Alignment.End).padding(bottom = 5.dp), size = 10)
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                     PaperText("${zoneFor(seed.copy(day = day, start = if (allDay) null else start))} • Device local time",
-                        paper, modifier = Modifier.padding(vertical = 8.dp), size = 11)
+                        paper, modifier = Modifier.padding(vertical = 9.dp), size = 12)
                 }
             }
-            PaperSection(paper, EventMark.PIN) {
-                FormInput(location, { if (it.length <= 500) { location = it; issue = null } },
-                    "Location (optional)", "event-location", paper, enabled = !busy)
+            PaperSection(paper, EventMark.PIN, 55.dp) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        FormInput(location, { if (it.length <= 500) { location = it; issue = null } },
+                            "Location (optional)", "event-location", paper, enabled = !busy)
+                    }
+                    if (location.isNotBlank()) Text("×", Modifier.clip(CircleShape).background(paper.chip)
+                        .clickable(enabled = !busy, role = Role.Button) { location = ""; issue = null }
+                        .semantics { contentDescription = "Clear location" }.padding(horizontal = 5.dp),
+                        fontSize = 12.sp, lineHeight = 15.sp, color = paper.muted)
+                }
                 if (url.isNotBlank() && !options) PaperText(url, paper, muted = true, size = 11)
             }
-            PaperSection(paper, EventMark.REPEAT) {
+            PaperSection(paper, EventMark.REPEAT, 56.dp) {
                 PaperText("Repeat", paper, strong = true, size = 13)
                 PaperText("Does not repeat", paper, muted = true)
             }
-            PaperSection(paper, EventMark.BELL) {
+            PaperSection(paper, EventMark.BELL, 83.dp) {
                 PaperText("Alerts", paper, strong = true, size = 13)
-                PaperText("Device alerts are not available for events.", paper, muted = true)
+                PaperText("No alerts", paper, muted = true)
+                CalendarPill("Not scheduled on this device", paper.muted, paper.chip)
             }
-            PaperSection(paper, EventMark.NOTES) {
+            PaperSection(paper, EventMark.NOTES, 90.dp) {
                 FormInput(notes, { if (it.length <= 4000) { notes = it; issue = null } },
                     "Notes (optional)", "event-notes", paper, enabled = !busy, lines = 3)
             }
-            PaperCard(paper) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
-                    PaperAction(if (options) "Fewer options" else "More options (Templates, URL)…",
-                        Modifier.fillMaxWidth().testTag("event-more-options"), paper.ink, Color.Transparent,
-                        { options = !options }, enabled = !busy, icon = EventMark.CHEVRON)
+            PaperCard(paper, Modifier.heightIn(min = 38.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("event-more-options")
+                        .clickable(enabled = !busy, role = Role.Button) { options = !options },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        PaperText(if (options) "Fewer options" else "More options (Templates, URL)…",
+                            paper, strong = true, modifier = Modifier.weight(1f))
+                        EventIcon(EventMark.CHEVRON, paper.muted)
+                    }
                     if (options) {
                         HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                         FormInput(url, { if (it.length <= 2048) { url = it; issue = null } }, "URL (optional)",
                             "event-url", paper, enabled = !busy, keyboard = KeyboardType.Uri)
                         PaperAction("Templates", color = paper.blue, fill = paper.blueTint,
-                            click = onTemplates, enabled = !busy)
+                            click = { onTemplates(day) }, enabled = !busy)
                         PaperText("Attachments are not supported.", paper, muted = true,
                             modifier = Modifier.padding(vertical = 5.dp), size = 10)
                     }
                 }
             }
-            issue?.let { Text(it, color = paper.red, fontSize = 11.sp, lineHeight = 15.sp) }
+        }
+        issue?.let {
+            Text(it, Modifier.fillMaxWidth().background(paper.well).padding(horizontal = eventInset, vertical = 4.dp),
+                color = paper.red, fontSize = 11.sp, lineHeight = 15.sp)
         }
         EventFooter(if (busy) "Saving…" else "Save Event", paper, !busy, "event-save", click = ::save)
     }
@@ -489,14 +551,14 @@ internal fun CalendarEventForm(
 private fun TimeFormRow(label: String, day: LocalDate, time: Int?, tag: String, paper: EventPaper,
     enabled: Boolean, chooseDate: (() -> Unit)?, chooseTime: () -> Unit) {
     val dateLabel = day.format(compactEventDate)
-    Row(Modifier.fillMaxWidth().heightIn(min = 43.dp).padding(vertical = 3.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 45.dp).padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        PaperText(label, paper, strong = true, modifier = Modifier.weight(0.8f))
+        PaperText(label, paper, strong = true, modifier = Modifier.weight(1.05f))
         if (chooseDate == null) {
-            Box(Modifier.weight(1.6f).clip(RoundedCornerShape(8.dp)).background(paper.chip).padding(horizontal = 6.dp, vertical = 5.dp)) {
+            Box(Modifier.weight(1.4f).clip(RoundedCornerShape(8.dp)).background(paper.chip).padding(horizontal = 6.dp, vertical = 5.dp)) {
                 PaperText(dateLabel, paper, muted = true, size = 11)
             }
-        } else PaperAction(dateLabel, Modifier.weight(1.6f).testTag("event-date"), paper.ink, paper.chip,
+        } else PaperAction(dateLabel, Modifier.weight(1.4f).testTag("event-date"), paper.ink, paper.chip,
             chooseDate, enabled = enabled)
         if (time != null) PaperAction(LocalTime.of(time / 60, time % 60).format(compactWhen),
             Modifier.testTag(tag), paper.ink, paper.chip, chooseTime, enabled = enabled)

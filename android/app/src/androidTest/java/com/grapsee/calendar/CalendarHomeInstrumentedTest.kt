@@ -48,6 +48,10 @@ class CalendarHomeInstrumentedTest {
                         null, null, "", "marker-$date-${category.wire}", category)
                 }
             })
+            store.workspace.save(CalendarWorkspace(templates = listOf(
+                CalendarTemplate("sample-edit-template", "Sample template for edits", EventCategory.WORK,
+                    660, 720, "", "Template notes", "", "work"),
+            )))
             MainActivity.storeProvider = { Store(it, isolatedName) }
             MainActivity.todayProvider = { day }
             ActivityScenario.launch(MainActivity::class.java).use {
@@ -87,7 +91,29 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithTag("event-detail").assertIsDisplayed()
                 compose.onNodeWithTag("event-edit").performClick()
                 compose.onNodeWithTag("event-form").assertIsDisplayed()
-                compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithTag("event-title").performTextReplacement("Unsaved draft title")
+                fun openTemplate() {
+                    compose.onNodeWithTag("event-more-options").performScrollTo().performClick()
+                    compose.onNodeWithText("Templates", substring = false).performScrollTo().performClick()
+                    compose.onNodeWithText("Use", substring = false).performClick()
+                    compose.onNodeWithText("Replace draft fields?").assertIsDisplayed()
+                }
+                openTemplate()
+                compose.onNodeWithText("Keep draft").performClick()
+                compose.onNodeWithContentDescription("Back", substring = false).performClick()
+                compose.onNodeWithTag("event-title").assertTextContains("Unsaved draft title")
+                // The preserved draft already has its More options section expanded.
+                compose.onNodeWithText("Templates", substring = false).performScrollTo().performClick()
+                compose.onNodeWithText("Use", substring = false).performClick()
+                compose.onNodeWithText("Replace fields").performClick()
+                compose.onNodeWithText("Edit Event").assertIsDisplayed()
+                compose.onNodeWithTag("event-title").assertTextContains("Sample template for edits")
+                check(store.load().first { it.id == "standup" }.title == standup)
+                compose.onNodeWithTag("event-save-top").performClick()
+                compose.waitUntil(10_000) {
+                    val matches = store.load().filter { it.title == "Sample template for edits" }
+                    matches.size == 1 && matches.single().id == "standup" && matches.single().day == day
+                }
                 compose.onNodeWithContentDescription("Back", substring = false).performClick()
                 compose.onNodeWithContentDescription("Back to calendar", substring = false).performClick()
 
