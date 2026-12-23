@@ -248,7 +248,7 @@ struct CalendarHome: View {
         Text("Today").font(.system(size: smallFont, weight: .semibold)).foregroundStyle(mutedBlue)
           .padding(.horizontal, 11).padding(.vertical, 5)
           .background(blue.opacity(dark ? 0.27 : 0.10), in: Capsule())
-          .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 25, alignment: .centerLeading)
+          .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 25, alignment: .leading)
           .contentShape(Rectangle().inset(by: -7))
       }.buttonStyle(.plain).accessibilityIdentifier("calendar.today")
       modeStrip.padding(.top, 2).padding(.bottom, 5)
