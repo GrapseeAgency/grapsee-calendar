@@ -52,7 +52,8 @@ private fun readNoticeRecords(store: android.content.SharedPreferences): Map<Str
                 token to NoticeRecord(
                     NoticeIdentity(item.getString("eventId"), LocalDate.parse(item.getString("day")), Instant.ofEpochMilli(item.getLong("original"))),
                     Instant.ofEpochMilli(item.getLong("due")), item.getBoolean("snoozed"),
-                    item.optBoolean("delivered", false), item.optBoolean("manualTravel", false))
+                    item.optBoolean("delivered", false), item.optBoolean("manualTravel", false),
+                    item.optString("originalZone").takeIf(String::isNotEmpty)?.let(ZoneId::of))
             }.getOrNull()
         }.toMap()
     }.getOrDefault(emptyMap())
@@ -60,13 +61,15 @@ private fun encodeNoticeRecords(records: Map<String, NoticeRecord>): String = JS
     records.forEach { (token, r) ->
         put(token, JSONObject().put("eventId", r.identity.eventId).put("day", r.identity.day.toString())
             .put("original", r.identity.originalAt.toEpochMilli()).put("due", r.due.toEpochMilli())
-            .put("snoozed", r.snoozed).put("delivered", r.delivered).put("manualTravel", r.manualTravel))
+            .put("snoozed", r.snoozed).put("delivered", r.delivered).put("manualTravel", r.manualTravel)
+            .put("originalZone", r.originalZone?.id))
     }
 }.toString()
 
 /**
  * Reconcile saved events/preferences with OS alarms. Non-exact, local, without special alarm access.
- * Android may defer delivery or drop alarms on reboot; reconcile when app opens and after durable saves.
+ * Android may defer delivery or drop alarms on reboot; reconcile when the app opens,
+ * after durable saves, and when Android reports a time or time zone change.
  * Pass the saved series list (not projected UI rows); expand actual occurrence dates and locked zones.
  */
 internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: NoticePreferences) {
@@ -85,7 +88,7 @@ internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: N
         ) else emptyList()
         // Reserve capacity for snoozes before scheduling future original alerts.
         val room = NOTICE_CAPACITY - restored.size
-        val restoredIdentities = restored.map { it.record.identity }.toSet()
+        val restoredIdentities = restored.map { it.currentOriginal }.toSet()
         val limit = now.plusSeconds(366L * 24 * 3600)
         val from=now.atZone(localZone).toLocalDate().minusDays(2)
         val longestLead = listOfNotNull(prefs.firstLead, prefs.secondLead, prefs.travelLead).maxOrNull() ?: 0
@@ -101,7 +104,8 @@ internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: N
                     val at = original.at
                     val identity=NoticeIdentity(event.id,day,at)
                     if(identity !in restoredIdentities){
-                        val candidate=NoticeCandidate(event,NoticeRecord(identity,at,manualTravel=original.manualTravel))
+                        val candidate=NoticeCandidate(event,NoticeRecord(identity,at,manualTravel=original.manualTravel,
+                            originalZone=localZone.takeIf { event.zoneId == null || event.start == null }))
                         if(earliest.size<room) earliest.add(candidate)
                         else if(at<earliest.peek().record.due) { earliest.poll();earliest.add(candidate) }
                     }
@@ -133,9 +137,46 @@ internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: N
     }
 }
 
-/** Explicit, non-exported broadcast. Quiet periods suppress a delayed alarm or snooze too. */
+/** Rebuild from durable normal-calendar data; never use preview records or supplied broadcast extras. */
+private fun refreshCalendarAfterClockChange(context: Context) {
+    val app = context.applicationContext
+    synchronized(CalendarNoticeReceiver::class.java) {
+        val store = Store(app)
+        val defaults = NoticePreferences()
+        val prefs = runCatching { store.workspace.load(CalendarWorkspace()).notice }.getOrDefault(defaults)
+        val events = if (prefs.localEnabled && noticePermissionGranted(app)) runCatching { store.load() }.getOrNull()
+            else emptyList()
+        // Unreadable records invalidate stale notifications rather than trusting previous intent titles.
+        val effective = if (events == null) defaults else prefs
+        val data = events.orEmpty()
+        runCatching { syncCalendarNotices(app, data, effective) }
+            .onFailure { android.util.Log.w("CalendarNotices", "Local reminders could not be refreshed.") }
+        runCatching { reconcileCalendarDigest(app, effective) }
+            .onFailure { android.util.Log.w("CalendarNotices", "Local digest could not be refreshed.") }
+    }
+}
+
+/** Non-exported. Only explicit alarm intents and the protected Android clock broadcasts are handled. */
 class CalendarNoticeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_TIMEZONE_CHANGED || intent.action == Intent.ACTION_TIME_CHANGED) {
+            val pending = goAsync()
+            val app = context.applicationContext
+            try {
+                Thread({
+                    try {
+                        refreshCalendarAfterClockChange(app)
+                    } catch (_: Exception) {
+                        android.util.Log.w("CalendarNotices", "Calendar clock changes could not be reconciled.")
+                    } finally {
+                        pending.finish()
+                    }
+                }, "CalendarClockReconcile").start()
+            } catch (_: Exception) {
+                pending.finish()
+            }
+            return
+        }
         if (intent.action == CALENDAR_DIGEST_ACTION) {
             val pending = goAsync()
             try {
@@ -146,6 +187,7 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
             }
             return
         }
+        if (intent.action != NOTICE_ACTION && intent.action != SNOOZE_ACTION) return
         val token = intent.data?.lastPathSegment ?: return
         val title = intent.getStringExtra("title") ?: return
         val store = noticeStore(context)
@@ -158,6 +200,8 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
             val now = Instant.now()
             if (now.isBefore(record.due) || now.isAfter(record.due.plusSeconds(NOTICE_LATE_SECONDS))) return
             val localZone = ZoneId.systemDefault()
+            // Reject a previously planned floating alert if its alarm wins the race with the refresh.
+            if (!record.usesCurrentClock(localZone)) return
             val q1 = store.getInt("quietStart", -1).takeIf { it >= 0 }
             val q2 = store.getInt("quietEnd", -1).takeIf { it >= 0 }
             val notificationManager = context.getSystemService(NotificationManager::class.java)

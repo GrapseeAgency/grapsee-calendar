@@ -67,6 +67,7 @@ internal fun lockedWallInstant(day: LocalDate, minute: Int, zone: ZoneId): Insta
  * DTSTART/DTEND semantics). An invalid recurring start is skipped, not shifted.
  */
 fun lockedEventInterval(event: Entry, occurrenceDay: LocalDate = event.day): Pair<Instant, Instant>? {
+    require(event.displaySegment==null) { "Resolve the original series, not a device display segment." }
     val zone = calendarZone(event.zoneId ?: return null)
     val start = event.start ?: return null
     val end = event.end ?: return null

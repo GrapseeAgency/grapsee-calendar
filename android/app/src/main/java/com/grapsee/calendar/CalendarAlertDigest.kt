@@ -58,7 +58,7 @@ private fun clearDigest(context: Context, cancelVisible: Boolean = false) {
     if(cancelVisible)context.getSystemService(NotificationManager::class.java).cancel(DIGEST_NOTIFICATION_TAG,1)
 }
 
-/** One non-exact, local alarm. Called only after successful saved settings/events and on normal app reopen. */
+/** Non-exact local alarm. Reconciled after saved changes, clock changes, and on normal reopen. */
 internal fun reconcileCalendarDigest(context: Context, prefs: NoticePreferences) {
     val app=context.applicationContext
     synchronized(CalendarNoticeReceiver::class.java) {

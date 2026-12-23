@@ -331,7 +331,7 @@ internal fun CalendarSearchScreen(
                 }
             }
             FindTextAction("Cancel",palette.ink,Modifier.width(if (narrow) 46.dp else 60.dp),onBack)
-            FindIconButton(FindGlyph.PROFILE, "Calendar settings", palette.muted, onSettings, 34)
+            FindIconButton(FindGlyph.PROFILE, "Account & Settings", palette.muted, onSettings, 34)
         }
         HorizontalDivider(thickness=0.75.dp,color=palette.stroke)
         val filters: @Composable (Dp) -> Unit = { inset ->
@@ -505,7 +505,7 @@ internal fun CalendarSetsScreen(
                 FindIcon(FindGlyph.PLUS,palette.blue,Modifier.size(15.dp)); Spacer(Modifier.width(3.dp))
                 Text("Add",color=palette.blue,fontSize=12.sp,lineHeight=16.sp)
             }
-            FindIconButton(FindGlyph.PROFILE,"Calendar settings",palette.muted,onSettings,34)
+            FindIconButton(FindGlyph.PROFILE,"Account & Settings",palette.muted,onSettings,34)
         }
         HorizontalDivider(thickness=0.75.dp,color=palette.stroke)
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.wash)) {

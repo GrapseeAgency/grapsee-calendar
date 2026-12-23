@@ -100,7 +100,7 @@ private fun categoryNoticeColor(category: EventCategory) = when(category){
 }
 @Composable private fun AlertRow(label:String,p:AlertPalette,value:String?=null,caption:String?=null,check:Boolean?=null,
     toggle:((Boolean)->Unit)?=null,action:(()->Unit)?=null,last:Boolean=false,marker:Color?=null,
-    tag:String?=null,adjust:(()->Unit)?=null){
+    tag:String?=null,adjust:(()->Unit)?=null,adjustLabel:String?=null){
     BoxWithConstraints(Modifier.fillMaxWidth().then(if(tag!=null)Modifier.testTag(tag) else Modifier).then(when{
         check!=null && toggle!=null -> Modifier.toggleable(check,role=Role.Switch,onValueChange=toggle)
         action!=null -> Modifier.clickable(role=Role.Button,onClick=action)
@@ -114,7 +114,7 @@ private fun categoryNoticeColor(category: EventCategory) = when(category){
                 Text(label, fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium,color=p.text)
                 if(caption!=null)Text(caption,
                     modifier=if(adjust==null)Modifier else Modifier.testTag("${tag.orEmpty()}-adjust")
-                        .clickable(role=Role.Button,onClickLabel="Change $label",onClick=adjust),
+                        .clickable(role=Role.Button,onClickLabel=adjustLabel ?: "Change $label",onClick=adjust),
                     fontSize=11.sp,lineHeight=15.sp,color=if(adjust==null)p.secondary else p.accent)
             }
             Spacer(Modifier.width(8.dp))
@@ -142,7 +142,8 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
     val context=LocalContext.current
     var draft by rememberSaveable(stateSaver=noticeDraftSaver) { mutableStateOf(workspace.notice) }
     var option by rememberSaveable { mutableStateOf("") }
-    var discard by rememberSaveable { mutableStateOf(false) }
+    var discard by rememberSaveable { mutableStateOf<String?>(null) }
+    val openAccount=LocalCalendarAccountNavigation.current
     var status by rememberSaveable { mutableStateOf("") }
     var canDeliver by remember { mutableStateOf(allowDelivery && noticePermissionGranted(context)) }
     DisposableEffect(context,allowDelivery) {
@@ -158,7 +159,7 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
         draft=draft.copy(localEnabled=canDeliver)
         if(!draft.localEnabled)status="Android notification permission is off. Enable it in system settings."
     }
-    fun back(){if(draft==workspace.notice)onBack() else discard=true}
+    fun back(){if(draft==workspace.notice)onBack() else discard="back"}
     var pendingTime by remember { mutableStateOf<Triple<Int,String,(Int)->Unit>?>(null) }
     fun timePicker(initial:Int,title:String="Choose a time",updated:(Int)->Unit){
         pendingTime=Triple(initial,title,updated)
@@ -175,7 +176,14 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         else status="Android notification permission is off. Enable it in system settings."
     }
-    val activeDelivery=allowDelivery && draft.localEnabled && canDeliver
+    val deliveryUi=calendarNoticeUiState(draft.localEnabled,allowDelivery,canDeliver)
+    val activeDelivery=deliveryUi.deliveryActive
+    fun openDeviceNotificationSettings() {
+        if(!allowDelivery) return
+        runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName)) }
+            .onFailure { status="System notification settings could not be opened." }
+    }
     fun setDigestTime()=timePicker(draft.digestMinute?:480,"Daily digest time"){draft=draft.copy(digestMinute=it)}
     BackHandler{back()}
     Column(Modifier.fillMaxSize().background(p.header).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-alert-settings")){
@@ -185,7 +193,11 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
             Box(Modifier.size(30.dp,44.dp).clickable{back()}.semantics{contentDescription="Back"},contentAlignment=Alignment.Center){AlertIcon("back",p.secondary)}
             Text("Alerts & Notifications",Modifier.weight(1f),fontSize=17.sp,lineHeight=21.sp,fontWeight=FontWeight.SemiBold,color=p.text,maxLines=2,overflow=TextOverflow.Ellipsis)
             Text("Done",Modifier.clickable(role=Role.Button){onSave(draft)}.padding(horizontal=10.dp,vertical=11.dp),fontSize=13.sp,fontWeight=FontWeight.Medium,color=p.accent)
-            Box(Modifier.size(24.dp).background(p.border,CircleShape),contentAlignment=Alignment.Center){AlertIcon("avatar",p.secondary)}
+            Box(Modifier.size(44.dp).clickable(role=Role.Button) {
+                    if(draft==workspace.notice)openAccount() else discard="account"
+                }.semantics{contentDescription="Account & Settings"},contentAlignment=Alignment.Center) {
+                Box(Modifier.size(24.dp).background(p.border,CircleShape),contentAlignment=Alignment.Center){AlertIcon("avatar",p.secondary)}
+            }
         }
         HorizontalDivider(thickness=.65.dp,color=p.border)
         Box(Modifier.weight(1f).background(p.bg)){
@@ -203,11 +215,13 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
                 AlertGroup("NOTIFICATION CHANNELS",p){
                     AlertRow("Device Notifications",p,caption=when {
                         !allowDelivery -> "Delivery disabled in the isolated preview"
-                        draft.localEnabled && !canDeliver -> "Android notification permission is off"
+                        deliveryUi.blockedByDevice -> "Delivery blocked by Android settings • tap to review"
                         else -> null
-                    },check=activeDelivery,toggle=if(allowDelivery) ::setLocal else null,
+                    },check=deliveryUi.preferenceChecked,toggle=if(allowDelivery) ::setLocal else null,
                         action=if(allowDelivery)null else ({status="This isolated preview never posts notifications or requests permission. Open Grapsee Calendar to enable delivery."}),
-                        tag="alerts-device-switch")
+                        tag="alerts-device-switch",
+                        adjust=if(deliveryUi.blockedByDevice) ::openDeviceNotificationSettings else null,
+                        adjustLabel="Review Android notification settings")
                     AlertRow("Critical Alerts",p,caption="Do Not Disturb override unavailable",check=false,
                         action={status="Calendar uses regular Android notifications. It cannot override Do Not Disturb and does not request that access."},
                         tag="alerts-critical-information")
@@ -301,8 +315,13 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
         TactileAlert(onDismissRequest={option=""},title={Text("Unsaved alert preferences")},text={Text("Discard these changes and create an event?")},
             confirmButton={TactileAction("Discard and continue",{option="";onQuickAdd()},dangerous=true)},dismissButton={TactileAction("Keep editing",{option=""})})
     }
-    if(discard)TactileAlert(onDismissRequest={discard=false},title={Text("Discard changes?")},text={Text("Your alert preferences have not been saved.")},
-        confirmButton={TactileAction("Discard",{discard=false;onBack()},dangerous=true)},dismissButton={TactileAction("Keep editing",{discard=false})})
+    discard?.let { target ->
+        TactileAlert(onDismissRequest={discard=null},title={Text("Discard changes?")},text={Text("Your alert preferences have not been saved.")},
+            confirmButton={TactileAction("Discard",{
+                discard=null
+                if(target=="account")openAccount() else onBack()
+            },dangerous=true)},dismissButton={TactileAction("Keep editing",{discard=null})})
+    }
     if(status.isNotEmpty())TactileAlert(onDismissRequest={status=""},title={Text("Calendar alerts")},text={Text(status)},confirmButton={TactileAction("OK",{status=""},primary=true)})
     pendingTime?.let{(initial,title,commit)->
         TactileTimePicker(initial=initial,clock24=workspace.clock24,onDismissRequest={pendingTime=null},onConfirm={value->

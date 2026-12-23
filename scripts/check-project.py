@@ -11,15 +11,15 @@ def check(condition, message):
 
 manifest = ET.parse(base / "android/app/src/main/AndroidManifest.xml").getroot()
 ns = "{http://schemas.android.com/apk/res/android}"
-# Optional local reminders only. They request notification access when enabled;
-# this repository still disallows internet, location, contacts and exact-alarm permissions.
-requested_permissions = [
-    element.get(ns + "name")
-    for element in manifest
-    if element.tag.startswith("uses-permission")
-]
-check(requested_permissions == ["android.permission.POST_NOTIFICATIONS"],
-      "Android declares no permissions except optional local notifications")
+# INTERNET is used only by the explicitly enabled identity flow; local
+# reminders may request POST_NOTIFICATIONS. No other platform permission.
+tools = "{http://schemas.android.com/tools}"
+permissions = [element for element in manifest if element.tag.startswith("uses-permission")]
+check([(element.tag,element.get(ns+"name")) for element in permissions] ==
+      [("uses-permission","android.permission.INTERNET"),("uses-permission","android.permission.POST_NOTIFICATIONS")]
+      and all(element.get(tools+"node") is None for element in permissions)
+      and not manifest.findall("permission"),
+      "Android source declares only identity INTERNET and optional local notifications")
 app = manifest.find("application")
 check(app.get(ns + "allowBackup") == "false", "Android backup disabled")
 notice_receivers = app.findall("receiver")
@@ -29,6 +29,26 @@ check(len(notice_receivers) == 1
       "Calendar notice receiver is explicitly non-exported")
 activity = app.find("activity")
 check(activity.get(ns + "name") == ".MainActivity" and activity.find("intent-filter/category").get(ns+"name") == "android.intent.category.LAUNCHER", "Android launcher wiring")
+activities = {item.get(ns+"name"): item for item in app.findall("activity")}
+callback = activities.get(".CalendarIdentityCallbackActivity")
+check(callback is not None and callback.get(ns+"exported") == "true"
+      and callback.get(ns+"enabled") == "${calendarNativeIdentityEnabled}"
+      and callback.get(ns+"theme") == "@android:style/Theme.NoDisplay",
+      "Identity callback is gated and has no display")
+filters = callback.findall("intent-filter")
+check(len(filters) == 1 and filters[0].get(ns+"autoVerify") == "true"
+      and [it.get(ns+"name") for it in filters[0].findall("action")] == ["android.intent.action.VIEW"]
+      and {it.get(ns+"name") for it in filters[0].findall("category")} == {"android.intent.category.DEFAULT","android.intent.category.BROWSABLE"}
+      and len(filters[0].findall("data")) == 1
+      and filters[0].find("data").attrib == {ns+"scheme":"https",ns+"host":"grapsee.com",ns+"path":"/native/calendar/android/callback"},
+      "Identity callback filter is exact verified HTTPS")
+for name in ("net.openid.appauth.RedirectUriReceiverActivity","net.openid.appauth.AuthorizationManagementActivity"):
+    item = activities.get(name)
+    check(item is not None and item.get(tools+"node") == "replace" and item.get(ns+"exported") == "false"
+          and item.get(ns+"enabled") == "${calendarNativeIdentityEnabled}" and not item.findall("intent-filter"),
+          "AppAuth activity is replaced and internal: " + name)
+check([it.get(ns+"name") for it in app.findall("activity") if it.get(ns+"exported") == "true"] ==
+      [".MainActivity",".CalendarIdentityCallbackActivity"], "Only the main launcher and exact gated identity callback are exported in main")
 ET.parse(base / "android/app/src/main/res/drawable/mark.xml")
 wrapper = (base / "android/gradle/wrapper/gradle-wrapper.properties").read_text()
 check("gradle-8.10.2-bin.zip" in wrapper and re.search(r"^distributionSha256Sum=[0-9a-f]{64}$",wrapper,re.M), "Gradle wrapper distribution is pinned")

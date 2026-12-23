@@ -48,6 +48,9 @@ internal data class CalendarWorkspace(
     val notice: NoticePreferences = NoticePreferences(),
     val links: CalendarLinkPreferences = CalendarLinkPreferences(),
     val autoBackup: Boolean = false,
+    val eventTypography: String = "standard",
+    val monthGridStyle: String = "dots",
+    val colorPalette: String = "classic",
 ) {
     fun bucket(id: String) = calendars.firstOrNull { it.id == id } ?: defaultCalendarBuckets.first()
     fun shows(event: Entry): Boolean {
@@ -73,7 +76,9 @@ internal fun calendarTime(minutes: Int, clock24: Boolean): String {
     val h = minutes / 60
     val m = minutes % 60
     return if (clock24) "%02d:%02d".format(java.util.Locale.getDefault(), h, m)
-    else "%d:%02d %s".format(java.util.Locale.getDefault(), if (h % 12 == 0) 12 else h % 12, m, if (h < 12) "AM" else "PM")
+    // Projected intervals can end at 24:00 without assigning their endpoint to the next day's grid.
+    // In the 12-hour convention that exclusive boundary is midnight, not noon.
+    else "%d:%02d %s".format(java.util.Locale.getDefault(), if (h % 12 == 0) 12 else h % 12, m, if (h % 24 < 12) "AM" else "PM")
 }
 
 internal class CalendarWorkspaceStore(path: File) {
@@ -109,6 +114,10 @@ internal object CalendarWorkspaceCodec {
     private fun <T> array(a: JSONArray, read: (Int) -> T) = (0 until a.length()).map(read)
     private fun JSONObject.textOrNull(key: String) = if (isNull(key)) null else getString(key)
     private fun JSONObject.numOrNull(key: String) = if (isNull(key)) null else getInt(key)
+    // Only absence denotes an older file. Explicit null, wrong types or
+    // unknown values are malformed rather than silently rewritten.
+    private fun JSONObject.preference(key:String,default:String):String =
+        if(!has(key))default else get(key) as? String ?: error("Invalid calendar preference: $key")
 
     private fun notification(prefs: NoticePreferences): JSONObject = JSONObject()
         .put("firstLead", prefs.firstLead ?: JSONObject.NULL)
@@ -134,6 +143,7 @@ internal object CalendarWorkspaceCodec {
             .put("defaultCalendar", next.defaultCalendarId).put("weekNumbers", next.showWeekNumbers)
             .put("notice", notification(next.notice))
             .put("autoBackup",next.autoBackup)
+            .put("eventTypography",next.eventTypography).put("monthGridStyle",next.monthGridStyle).put("colorPalette",next.colorPalette)
             .put("links",JSONObject().put("video",next.links.videoProvider).put("map",next.links.mapProvider)
                 .put("suggest",next.links.locationSuggestions).put("locationLink",next.links.showLocationLink)
                 .put("venues",JSONArray(next.links.recentVenues))).toString()
@@ -173,6 +183,9 @@ internal object CalendarWorkspaceCodec {
             json.getBoolean("sunday"), json.getBoolean("clock24"), json.getInt("duration"),
             json.getString("theme"), json.getString("defaultCalendar"),
             showWeekNumbers=json.optBoolean("weekNumbers",false), notice=notice, links=links, autoBackup=json.optBoolean("autoBackup",false),
+            eventTypography=json.preference("eventTypography","standard"),
+            monthGridStyle=json.preference("monthGridStyle","dots"),
+            colorPalette=json.preference("colorPalette","classic"),
         ).also(::validate)
     }
     private fun validate(state: CalendarWorkspace) {
@@ -193,6 +206,9 @@ internal object CalendarWorkspaceCodec {
         require(notice.mutedCalendarIds.all { it in ids })
         require(state.activeFocus == null || state.activeFocus in focusIds)
         require(state.defaultDuration in 15..240 && state.theme in setOf("system", "light", "dark"))
+        require(state.eventTypography in setOf("compact","standard","large")) { "Unknown event typography size." }
+        require(state.monthGridStyle in setOf("dots","labels")) { "Unknown month grid style." }
+        require(state.colorPalette in setOf("classic","earth","monochrome")) { "Unknown event color palette." }
         val idRegex = Regex("[a-z0-9_-]{1,80}")
         require(state.calendars.all { it.id.matches(idRegex) && it.name.isNotBlank() && it.name.length <= 80 })
         require(state.focusSets.size == focusIds.size && focusIds.size <= 100)

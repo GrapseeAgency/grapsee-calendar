@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/calendar-debug-apk.yml'
       - 'android/app/**'
+      - 'scripts/check-project.py'
+      - 'scripts/ci/gate.py'
+      - 'scripts/ci/test_gate.py'
+      - 'scripts/ci/check-android-apk-permissions.sh'
   workflow_dispatch:
 
 permissions:
@@ -25,6 +29,8 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 required}"
           export PATH="$JAVA_HOME/bin:$PATH"
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          python3 scripts/check-project.py
+          python3 scripts/ci/test_gate.py
           (cd android && ./gradlew --no-daemon --console=plain :app:assembleDebug)
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$apk"
@@ -32,6 +38,7 @@ jobs:
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           package="$("$build_tools/aapt" dump badging "$apk")"
           manifest="$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
+          bash scripts/ci/check-android-apk-permissions.sh "$apk" "$build_tools/aapt"
           grep -F 'CalendarPreviewActivity' <<<"$manifest"
           grep -E "^package: name='com\.grapsee\.calendar'" <<<"$package"
           grep -x "sdkVersion:'26'" <<<"$package"

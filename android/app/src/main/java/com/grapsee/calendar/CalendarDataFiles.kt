@@ -36,15 +36,43 @@ internal fun selectedCalendarEvents(saved:List<Entry>, selection:CalendarDataSel
     require(from in CALENDAR_FIRST_DAY..CALENDAR_LAST_DAY && to in from..CALENDAR_LAST_DAY) { "Choose a valid date range." }
     val chosen = if(!constrained) matching else matching.asSequence().flatMap { e ->
         effectiveEventDates(e,from,to).map { day ->
-            if(e.repeat==null) e else e.copy(
-                id=UUID.nameUUIDFromBytes("calendar-export:${e.id}:$day".encodeToByteArray()).toString(),
-                day=day,repeat=null,occurrenceDay=null,seriesStartDay=null,
-            )
+            if(e.repeat==null) e else standaloneExportOccurrence(e,day)
         }
     }.take(EVENT_LIMIT+1).toList()
     require(chosen.size<=EVENT_LIMIT) { "Choose a smaller date range to export at most $EVENT_LIMIT entries." }
     return chosen.map { e -> e.copy(notes=if(selection.includeNotes)e.notes else "",
         location=if(selection.includeDetails)e.location else "",url=if(selection.includeDetails)e.url else "") }.sortedWith(Entry.order)
+}
+
+/**
+ * Date-filtered exports contain one record per authored occurrence. A locked
+ * series has a fixed elapsed interval; yesterday's civil end minute can
+ * describe a different instant (or no instant) across a clock transition.
+ */
+private fun standaloneExportOccurrence(series:Entry,day:LocalDate):Entry {
+    val result=series.copy(
+        id=UUID.nameUUIDFromBytes("calendar-export:${series.id}:$day".encodeToByteArray()).toString(),
+        day=day,repeat=null,occurrenceDay=null,seriesStartDay=null,
+    )
+    val sourceZone=series.zoneId?.let(::calendarZone) ?: return result
+    val interval=requireNotNull(lockedEventInterval(series,day)) { "Could not resolve the selected occurrence." }
+    fun exactSingleDay(zone:ZoneId):Entry? {
+        val start=interval.first.atZone(zone)
+        val end=interval.second.atZone(zone)
+        val civilDay=start.toLocalDate()
+        if(civilDay!=end.toLocalDate() || civilDay !in CALENDAR_FIRST_DAY..CALENDAR_LAST_DAY ||
+            start.second!=0 || end.second!=0 || start.nano!=0 || end.nano!=0) return null
+        val starts=start.hour*60+start.minute
+        val ends=end.hour*60+end.minute
+        if(ends<=starts) return null
+        val row=result.copy(day=civilDay,start=starts,end=ends,zoneId=zone.id)
+        // In a fall overlap the same clock time can be two instants. Our
+        // persisted civil model resolves to the first; verify both endpoints
+        // before emitting it as a standalone record.
+        return row.takeIf { lockedEventInterval(it)==interval }
+    }
+    return exactSingleDay(sourceZone) ?: exactSingleDay(calendarZone("UTC"))
+        ?: throw IllegalArgumentException("A selected occurrence spans dates after a clock change. Export the whole series instead.")
 }
 
 internal fun makeCalendarFile(saved:List<Entry>, selection:CalendarDataSelection):ByteArray {
@@ -169,7 +197,11 @@ internal class CalendarLocalBackups(private val directory:File) {
     private val key=Regex("[0-9]{8}T[0-9]{6}-[a-f0-9]{8}\\.json")
     private val dateTime=DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss",Locale.ROOT)
     private val display=DateTimeFormatter.ofPattern("MMM d, uuuu • h:mm a")
-    private fun files()=directory.listFiles()?.filter{it.isFile&&key.matches(it.name)}?.sortedByDescending { it.name }.orEmpty()
+    private fun files(): List<File> {
+        if (!directory.exists()) return emptyList()
+        return requireNotNull(directory.listFiles()) { "Could not list private backups." }
+            .filter { it.isFile && key.matches(it.name) }.sortedByDescending { it.name }
+    }
     fun list()=files().map { f ->
         CalendarBackupPoint(f.name,runCatching{LocalDateTime.parse(f.name.substringBefore('-'),dateTime).format(display)}.getOrDefault("Local backup"))
     }
@@ -181,8 +213,16 @@ internal class CalendarLocalBackups(private val directory:File) {
         val file=AtomicFile(File(directory,id))
         val writer=file.startWrite()
         try {writer.write(payload);file.finishWrite(writer)} catch(e:Exception){file.failWrite(writer);throw e}
-        files().drop(12).forEach { AtomicFile(it).delete() }
-        return CalendarBackupPoint(id,LocalDateTime.now().format(display))
+        // AtomicFile.finishWrite can log filesystem errors without throwing. A
+        // safety snapshot is only successful if the committed payload is readable.
+        require(file.openRead().use { it.readCalendarFile() }.encodeToByteArray().contentEquals(payload)) {
+            "Could not verify the private backup."
+        }
+        val existing = files()
+        val evicted = evictCalendarBackups(existing.map { it.name }, id)
+        existing.filter { it.name in evicted }.forEach { AtomicFile(it).delete() }
+        require(file.baseFile.isFile) { "The private backup was not retained." }
+        return CalendarBackupPoint(id,LocalDateTime.parse(id.substringBefore('-'),dateTime).format(display))
     }
     @Synchronized fun restore(point:CalendarBackupPoint):List<Entry> {
         require(key.matches(point.key)){"Invalid backup selection."}

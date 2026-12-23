@@ -56,7 +56,9 @@ private val warmTimeline = TimelineColors(Color(0xfffaf9f4), Color(0xfff8f5ef), 
 private val nightTimeline = TimelineColors(Color(0xff17191d), Color(0xff202227), Color(0xff3c3e45),
     Color(0xfff2f1ec), Color(0xffc5c4bd), Color(0xff416de0), Color(0xffff828d))
 
-private fun tint(category: EventCategory, dark: Boolean): CardColors = if (dark) {
+@Composable private fun tint(category: EventCategory, dark: Boolean): CardColors {
+    calendarAlternativeTones(category)?.let { return CardColors(it.fill,it.border,it.accent,it.label,it.pill) }
+    return if (dark) {
     when (category) {
         EventCategory.WORK -> CardColors(Color(0xff222e46), Color(0xff4e628a), Color(0xff8eb2ff), Color(0xffd3e0ff), Color(0xff2f4164))
         EventCategory.PERSONAL -> CardColors(Color(0xff203931), Color(0xff426c5c), Color(0xff8dd6b1), Color(0xffb5eed1), Color(0xff305144))
@@ -71,9 +73,11 @@ private fun tint(category: EventCategory, dark: Boolean): CardColors = if (dark)
         EventCategory.GENERAL -> CardColors(Color(0xfff1f1ef), Color(0xffd7d7d2), Color(0xff777971), Color(0xff464840), Color(0xffe8e8e4))
     }
 }
+}
 
-private fun timeText(minute: Int): String = "%02d:%02d".format(Locale.ROOT, minute / 60, minute % 60)
-private fun timeRange(event: Entry) = timeText(requireNotNull(event.start)) + "–" + timeText(requireNotNull(event.end))
+private fun timeText(minute: Int,clock24:Boolean): String = if(clock24)
+    "%02d:%02d".format(Locale.ROOT,minute/60,minute%60) else calendarTime(minute,false)
+private fun timeRange(event: Entry,clock24:Boolean) = timeText(requireNotNull(event.start),clock24) + "–" + timeText(requireNotNull(event.end),clock24)
 private fun eventNotes(event: Entry) = event.notes.lineSequence().firstOrNull().orEmpty()
 private fun elapsed(minute: Int): String = when {
     minute < 60 -> "${minute}m"
@@ -135,6 +139,9 @@ internal fun CalendarTimeline(
     modifier: Modifier = Modifier,
 ) {
     val dark = calendarDarkTheme()
+    val clock24=LocalCalendarWorkspace.current.clock24
+    val eventScale=calendarEventScale()
+    val includesLocked=events.any { it.zoneId!=null }
     val colors = if (dark) nightTimeline else warmTimeline
     val locale = Locale.getDefault()
     val singleDay = dates.size == 1
@@ -155,11 +162,11 @@ internal fun CalendarTimeline(
                 )
             },
     ) {
-        val ruler = if (maxWidth < 355.dp) 49.dp else 55.dp
+        val ruler = if (!clock24) (if(maxWidth<355.dp)61.dp else 66.dp) else if (maxWidth < 355.dp) 49.dp else 55.dp
         val laneWidth = (maxWidth - ruler) / dates.size
         val scale = (maxWidth.value / 390f).coerceIn(0.9f, 1.12f)
         val fontScale = LocalDensity.current.fontScale
-        val hour = (47.6f * scale * if (fontScale > 1.25f) 1.13f else 1f).dp
+        val hour = (47.6f * scale * (if (fontScale > 1.25f) 1.13f else 1f) * eventScale.coerceAtLeast(1f)).dp
         val density = LocalDensity.current
         // Reference: the bare Day ruler opens lower than the multi-date ruler.
         val startInset = ((if (singleDay) 21f else 13f) * scale).dp
@@ -168,6 +175,9 @@ internal fun CalendarTimeline(
             scroll.scrollTo(with(density) { (hour * 8).roundToPx() })
         }
         Column(Modifier.fillMaxSize()) {
+            if (includesLocked) Text("Locked events use their own time zone; the ruler uses device time.",
+                Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)
+                    .testTag("timeline-locked-zone-basis"),color=colors.secondary,fontSize=10.5.sp,lineHeight=14.sp)
             if (!singleDay) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.header)) {
                     Box(Modifier.width(ruler).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
@@ -240,7 +250,7 @@ internal fun CalendarTimeline(
                     }
                     for (index in 0 until 24) {
                         Text(
-                            timeText(index * 60), Modifier.offset(x = 14.dp, y = startInset + hour * index - 7.dp)
+                            timeText(index * 60,clock24), Modifier.offset(x = 14.dp, y = startInset + hour * index - 7.dp)
                                 .clearAndSetSemantics {},
                             fontSize = 10.5.sp, lineHeight = 14.sp, color = colors.secondary,
                         )
@@ -316,9 +326,9 @@ internal fun CalendarTimeline(
                             drawCircle(colors.now, radius = 2.7.dp.toPx(), center = Offset(2.7.dp.toPx(), center.y))
                         }
                         Text(
-                            timeText(currentMinute),
+                            timeText(currentMinute,clock24),
                             Modifier.offset(x = 14.dp, y = y - 8.dp).background(colors.paper)
-                                .testTag("timeline-now").semantics { contentDescription = "Now, ${timeText(currentMinute)}" },
+                                .testTag("timeline-now").semantics { contentDescription = "Now, ${timeText(currentMinute,clock24)}" },
                             color = colors.now, fontSize = 10.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium,
                         )
                     }
@@ -394,9 +404,9 @@ private fun AllDayTile(event: Entry, singleDay: Boolean, dark: Boolean, colors: 
         }
         Column(Modifier.clearAndSetSemantics {}) {
             Text(if (singleDay) "${event.title} • All Day" else event.title, color = colors.ink,
-                fontSize = if (singleDay) 12.sp else 9.sp, lineHeight = if (singleDay) 16.sp else 13.sp,
+                fontSize = if (singleDay) calendarEventSp(12) else calendarEventSp(9), lineHeight = if (singleDay) calendarEventSp(16) else calendarEventSp(13),
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (singleDay) Text(event.category.label, color = colors.secondary, fontSize = 10.5.sp, lineHeight = 14.sp)
+            if (singleDay) Text(event.category.label, color = colors.secondary, fontSize = calendarEventSp(10.5), lineHeight = calendarEventSp(14))
         }
     }
 }
@@ -407,8 +417,9 @@ private fun TimedTile(
     enabled: Boolean, onOpen: (Entry) -> Unit, modifier: Modifier,
 ) {
     val palette = tint(event.category, dark)
+    val clock24=LocalCalendarWorkspace.current.clock24
     val shape = RoundedCornerShape(if (week) 6.dp else 9.dp)
-    val details = listOf(timeRange(event), eventNotes(event)).filter { it.isNotBlank() }.joinToString(" • ")
+    val details = listOf(timeRange(event,clock24),event.zoneId?.let { "Locked: "+it.replace('_',' ') }.orEmpty(),eventNotes(event)).filter { it.isNotBlank() }.joinToString(" • ")
     val duration = requireNotNull(event.end) - requireNotNull(event.start)
     Row(
         modifier.clip(shape).background(palette.fill).border(0.75.dp, palette.border, shape)
@@ -423,20 +434,20 @@ private fun TimedTile(
         Spacer(Modifier.width(if (singleDay) 7.dp else if (week) 2.dp else 4.dp))
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
             if (singleDay) {
-                Text(event.title, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.ink)
-                Text(details, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 1,
+                Text(event.title, fontSize = calendarEventSp(12), lineHeight = calendarEventSp(16), fontWeight = FontWeight.SemiBold,
+                    maxLines = if(calendarEventScale()>1f && duration>=60)2 else 1, overflow = TextOverflow.Ellipsis, color = colors.ink)
+                Text(details, fontSize = calendarEventSp(10.5), lineHeight = calendarEventSp(14), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = colors.secondary)
             } else {
-                Text(if (week) timeText(requireNotNull(event.start)) else timeRange(event),
-                    fontSize = if (week) 8.5.sp else 9.5.sp, lineHeight = if (week) 11.sp else 12.sp,
+                Text(if (week) timeText(requireNotNull(event.start),clock24) else timeRange(event,clock24),
+                    fontSize = if (week) calendarEventSp(8.5) else calendarEventSp(9.5), lineHeight = if (week) calendarEventSp(11) else calendarEventSp(12),
                     color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(event.title, fontSize = if (week) 9.sp else 10.sp,
-                    lineHeight = if (week) 11.sp else 12.sp, fontWeight = FontWeight.SemiBold,
+                Text(event.title, fontSize = if (week) calendarEventSp(9) else calendarEventSp(10),
+                    lineHeight = if (week) calendarEventSp(11) else calendarEventSp(12), fontWeight = FontWeight.SemiBold,
                     maxLines = if (duration >= 70) 3 else 2, overflow = TextOverflow.Ellipsis, color = colors.ink)
                 if (!week && duration >= 40) Text(
                     if (duration % 60 == 0) event.category.label else elapsed(duration),
-                    fontSize = 9.5.sp, lineHeight = 12.sp, color = colors.secondary, maxLines = 1,
+                    fontSize = calendarEventSp(9.5), lineHeight = calendarEventSp(12), color = colors.secondary, maxLines = 1,
                 )
             }
         }
@@ -444,7 +455,7 @@ private fun TimedTile(
             Spacer(Modifier.width(4.dp))
             Text(event.category.label, Modifier.background(palette.pill, CircleShape)
                 .padding(horizontal = 6.dp, vertical = 1.dp).clearAndSetSemantics {},
-                color = palette.label, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+                color = palette.label, fontSize = calendarEventSp(10), lineHeight = calendarEventSp(13), maxLines = 1)
         }
     }
 }

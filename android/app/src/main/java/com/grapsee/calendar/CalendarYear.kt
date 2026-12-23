@@ -47,11 +47,11 @@ internal fun CalendarYear(
     val ink = if (dark) Color(0xfff2f1ec) else Color(0xff161714)
     val muted = if (dark) Color(0xffc5c4bd) else Color(0xff5d5a53)
     val border = if (dark) Color(0xff40434a) else Color(0xffddd9d1)
-    val count = remember(entries, year) { entries.count { it.day.year == year } }
+    val count = remember(entries, year) { entries.filter { it.day.year == year }.distinctBy { it.sourceOccurrenceKey }.size }
     val byDay = remember(entries, year) {
         entries.asSequence().filter { it.day.year == year }.groupBy { it.day }
     }
-    val totals = remember(byDay) { byDay.values.flatten().groupingBy { it.day.monthValue }.eachCount() }
+    val totals = remember(byDay) { byDay.values.flatten().distinctBy { it.day.monthValue to it.sourceOccurrenceKey }.groupingBy { it.day.monthValue }.eachCount() }
     val sunday = LocalCalendarWorkspace.current.startOnSunday
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth().background(paper).testTag("calendar-year")) {
@@ -152,16 +152,16 @@ internal fun CalendarYear(
             Text(
                 "Tap a month to open grid • $countText ${if (count == 1) "event" else "events"} in $year",
                 Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 14.dp),
-                color = muted, fontSize = 11.sp, letterSpacing = 0.sp,
+                color = muted, fontSize = calendarEventSp(11), letterSpacing = 0.sp,
                 textAlign = TextAlign.Center,
             )
         }
     }
 }
 
-private fun yearDot(category: EventCategory): Color = when (category) {
+@Composable private fun yearDot(category: EventCategory): Color = calendarCategoryAccent(category,when (category) {
     EventCategory.GENERAL -> Color(0xffaaa4a0)
     EventCategory.WORK -> Color(0xff98a9dc)
     EventCategory.PERSONAL -> Color(0xffa6cabb)
     EventCategory.FOCUS -> Color(0xffc2add8)
-}
+})

@@ -125,7 +125,7 @@ internal fun CalendarKeyboardGuide(onBack:()->Unit,onSettings:()->Unit,onCommand
                     Text("Done",fontSize=13.sp,lineHeight=16.sp,fontWeight=FontWeight.Medium,color=palette.action)
                 }
                 Box(Modifier.size(30.dp,46.dp).clickable(role=Role.Button,onClick=onSettings)
-                    .semantics{contentDescription="Calendar settings"},contentAlignment=Alignment.Center) {
+                    .semantics{contentDescription="Account & Settings"},contentAlignment=Alignment.Center) {
                     Box(Modifier.size(24.dp).clip(CircleShape).background(palette.avatar),contentAlignment=Alignment.Center) {
                         ShortcutGlyph("avatar",palette.muted,15.dp)
                     }

@@ -72,7 +72,8 @@ class CalendarDarkDurationTactileInstrumentedTest {
     }
 
     private fun settings() {
-        compose.onNodeWithContentDescription("Calendar settings").performClick()
+        compose.onNodeWithContentDescription("Account & Settings").performClick()
+        compose.onNodeWithTag("account-general").performScrollTo().performClick()
         compose.onNodeWithTag("calendar-settings").assertIsDisplayed()
     }
 

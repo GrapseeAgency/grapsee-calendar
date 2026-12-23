@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
@@ -88,12 +89,12 @@ private val dateFormat = DateTimeFormatter.ofPattern("EEEE, MMMM d")
 private val fullDateFormat = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu")
 private val dayToolbarFormat = DateTimeFormatter.ofPattern("EEEE, MMM d")
 private val LAST_AGENDA_DAY = LocalDate.of(2100, 12, 31)
-private fun categoryColor(category: EventCategory): Color = when (category) {
+@Composable private fun categoryColor(category: EventCategory): Color = calendarCategoryAccent(category,when (category) {
     EventCategory.GENERAL -> Color(0xff92928f)
     EventCategory.WORK -> Color(0xff7292d5)
     EventCategory.PERSONAL -> Color(0xff7fb697)
     EventCategory.FOCUS -> Color(0xffa98dcb)
-}
+})
 
 private enum class CalendarGlyph { SEARCH, LAYERS, CHEVRON, PROFILE, ADD }
 @Composable
@@ -144,7 +145,7 @@ private fun eventCount(count: Int) = "$count " + if (count == 1) "event" else "e
 
 private fun summary(entries: List<Entry>): String {
     val minutes = entries.sumOf { if (it.start != null && it.end != null) it.end - it.start else 0 }
-    return eventCount(entries.size) +
+    return eventCount(entries.distinctBy { it.sourceOccurrenceKey }.size) +
         (if (minutes > 0) " • " + duration(minutes) else "")
 }
 
@@ -210,13 +211,16 @@ internal fun CalendarHome(
         CalendarMode.WEEK -> weekStart(day, prefs.startOnSunday)..weekStart(day, prefs.startOnSunday).plusDays(6)
         CalendarMode.YEAR -> day.withDayOfYear(1)..LocalDate.of(day.year, 12, 31)
     }
-    val dayEvents = remember(visible, period, mode) {
+    val displayZone=LocalCalendarDisplayZone.current
+    val dayEvents = remember(visible, period, mode,displayZone) {
         if (mode == CalendarMode.AGENDA) {
             val windowEnd = minOf(period.endInclusive, day.plusYears(1))
-            val following = visible.filter { it.day > windowEnd &&
-                (it.repeat == null || occurrencesBetween(listOf(it), period.start, windowEnd).isEmpty()) }
-            (occurrencesBetween(visible, period.start, windowEnd) + following).sortedWith(Entry.order)
-        } else occurrencesBetween(visible, period.start, period.endInclusive)
+            val current=projectDeviceOccurrences(visible,period.start,windowEnd,displayZone)
+            val following=visible.asSequence().flatMap{source->
+                projectDeviceOccurrence(source,source.day,displayZone).asSequence().filter{it.day>windowEnd && it.day<=period.endInclusive}
+            }.toList()
+            (current+following).distinctBy{it.occurrenceKey}.sortedWith(Entry.order)
+        } else projectDeviceOccurrences(visible, period.start, period.endInclusive,displayZone)
     }
     val groups = remember(dayEvents, mode) {
         if (mode == CalendarMode.YEAR) emptyMap() else dayEvents.groupBy { it.day }
@@ -310,7 +314,7 @@ internal fun CalendarHome(
                     Glyph(CalendarGlyph.LAYERS, if ((prefs.hidden.isEmpty() && prefs.activeFocus == null)) colors.ink else colors.todayInk, Modifier.size(20.dp))
                 }
                 IconButton(onClick = onSettings,
-                    modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Calendar settings" }) {
+                    modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Account & Settings" }) {
                     Box(Modifier.size(25.dp).background(colors.avatarSurface, CircleShape), contentAlignment = Alignment.Center) {
                         Glyph(CalendarGlyph.PROFILE, colors.avatarInk, Modifier.size(17.dp))
                     }
@@ -456,7 +460,7 @@ internal fun CalendarHome(
                     }
                     groups.entries.forEachIndexed { index, (date, eventsOnDate) ->
                         if (mode == CalendarMode.AGENDA) item(key = "agenda-heading-$date") {
-                            AgendaHeading(date, day.year, today, eventsOnDate.size, first = index == 0, colors = colors)
+                            AgendaHeading(date, day.year, today, eventsOnDate.distinctBy{it.sourceOccurrenceKey}.size, first = index == 0, colors = colors)
                         }
                         items(eventsOnDate, key = { it.occurrenceKey }) { event ->
                             EventCard(
@@ -543,11 +547,16 @@ private fun MonthPlate(
     val workspace = LocalCalendarWorkspace.current
     val start = weekStart(month.atDay(1), workspace.startOnSunday)
     val showWeeks = workspace.showWeekNumbers
-    val markers = remember(visible,start) { occurrencesBetween(visible,start,start.plusDays(41)).groupBy { it.day } }
+    val labelGrid=workspace.monthGridStyle=="labels"
+    val scaleText=calendarEventScale()
+    val displayZone=LocalCalendarDisplayZone.current
+    val markers = remember(visible,start,displayZone) { projectDeviceOccurrences(visible,start,start.plusDays(41),displayZone)
+        .groupBy { it.day } }
     val currentChoose by rememberUpdatedState(choose)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gridScale = (maxWidth.value / 390f).coerceIn(1f, 1.12f)
-        val rowPitch = (49 * gridScale).dp
+        val rowPitch = ((if(labelGrid)61 else 49) * gridScale *
+            (if(labelGrid)scaleText.coerceAtLeast(1f) else 1f)).dp
         Column(
             Modifier.fillMaxWidth().background(colors.page).pointerInput(month, previous, next) {
                 var delta = 0f
@@ -597,7 +606,8 @@ private fun MonthPlate(
                                 .selectable(active, enabled = date.supported(), role = Role.Button) { choose(date) }
                                 .semantics {
                                     contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu")) +
-                                        (if (date == today) ", Today" else "") + ", " + summary(entries)
+                                        (if (date == today) ", Today" else "") + ", " + summary(entries) +
+                                        (if(labelGrid && entries.isNotEmpty())", first event: "+entries.first().title else "")
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -614,7 +624,20 @@ private fun MonthPlate(
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     fontSize = 13.5.sp, lineHeight = 17.sp,
                                 )
-                                Row(
+                                if(labelGrid) {
+                                    val first=entries.firstOrNull()
+                                    if(first!=null) {
+                                        Text(first.title,Modifier.fillMaxWidth(),color=if(active)Color.White else colors.ink,
+                                            fontSize=calendarEventSp(9),lineHeight=calendarEventSp(12),
+                                            maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
+                                        Row(horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically) {
+                                            CalendarDot(categoryColor(first.category),4)
+                                            val occurrenceCount=entries.distinctBy{it.sourceOccurrenceKey}.size
+                                            if(occurrenceCount>1)Text("+${occurrenceCount-1}",fontSize=calendarEventSp(8),
+                                                lineHeight=calendarEventSp(10),color=if(active)Color.White else colors.secondary)
+                                        }
+                                    } else Spacer(Modifier.height((18*scaleText.coerceAtLeast(1f)).dp))
+                                } else Row(
                                     Modifier.height(9.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -651,9 +674,10 @@ private fun EventCard(
         ?: "All day"
     val minutes = event.start?.let { duration(requireNotNull(event.end) - it) }
     val notes = event.notes.lineSequence().firstOrNull().orEmpty()
-    val details = listOf(event.category.label, notes).filter { it.isNotBlank() }.joinToString(" • ")
-    val largeText = LocalDensity.current.fontScale > 1.30f
-    val cardHeight = if (agenda) 49 + (cardScale - 1f) * 35f else 52 + (cardScale - 1f) * 30f
+    val details = listOf(event.category.label, event.zoneId?.let { "Locked: "+it.replace('_',' ') }.orEmpty(), notes).filter { it.isNotBlank() }.joinToString(" • ")
+    val eventScale=calendarEventScale()
+    val largeText = LocalDensity.current.fontScale*eventScale > 1.30f || eventScale>1f
+    val cardHeight = (if (agenda) 49 + (cardScale - 1f) * 35f else 52 + (cardScale - 1f) * 30f)*eventScale.coerceAtLeast(1f)
     Row(
         Modifier.fillMaxWidth().padding(start = horizontalInset, end = horizontalInset, bottom = 8.dp)
             .shadow(1.dp, shape).clip(shape).background(colors.card).border(0.75.dp, colors.border, shape)
@@ -663,16 +687,16 @@ private fun EventCard(
     ) {
         Column(Modifier.width(if (largeText) 91.dp else 72.dp)) {
             Text(timeRange, color = colors.ink, fontWeight = FontWeight.Medium,
-                fontSize = 11.sp, lineHeight = 15.sp)
-            minutes?.let { Text(it, color = colors.secondary, fontSize = 10.sp, lineHeight = 14.sp) }
+                fontSize = calendarEventSp(11), lineHeight = calendarEventSp(15))
+            minutes?.let { Text(it, color = colors.secondary, fontSize = calendarEventSp(10), lineHeight = calendarEventSp(14)) }
         }
         Spacer(Modifier.padding(start = 7.dp, end = 9.dp).size(3.dp, 31.dp)
             .background(categoryColor(event.category), CircleShape))
         Column(Modifier.weight(1f).padding(end = if (reserveFloatingSpace) 36.dp else 0.dp)) {
-            Text(event.title, color = colors.ink, fontSize = 12.5.sp, lineHeight = 17.sp,
+            Text(event.title, color = colors.ink, fontSize = calendarEventSp(12.5), lineHeight = calendarEventSp(17),
                 fontWeight = FontWeight.Medium, maxLines = if (largeText) 3 else 1,
                 overflow = TextOverflow.Ellipsis)
-            Text(details, color = colors.secondary, fontSize = 10.5.sp, lineHeight = 15.sp,
+            Text(details, color = colors.secondary, fontSize = calendarEventSp(10.5), lineHeight = calendarEventSp(15),
                 maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
     }

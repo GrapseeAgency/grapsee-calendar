@@ -84,11 +84,52 @@ private fun calendarOccurrencesNearDraft(draft: Entry, events: List<Entry>, devi
 }
 
 /** Conflicts for the displayed occurrence, based on actual saved local calendar records. */
-internal fun calendarConflicts(draft: Entry, events: List<Entry>): List<Entry> {
-    val deviceZone = ZoneId.systemDefault()
+internal fun calendarConflicts(draft: Entry, events: List<Entry>, deviceZone: ZoneId = ZoneId.systemDefault()): List<Entry> {
     val proposed = absoluteConflictSpan(draft, deviceZone) ?: return emptyList()
     return calendarOccurrencesNearDraft(draft, events, deviceZone)
         .filter { (_, occupied) -> proposed.overlaps(occupied) }.map { it.first }
+}
+
+/** First observed conflict only; a limited preview is deliberately not a whole-series guarantee. */
+internal data class CalendarConflictPreview(val occurrence: Entry, val commitments: List<Entry>)
+
+internal fun calendarCanPreviewRepeats(events: List<Entry>, draftId: String, draftRule: CalendarRepeat?): Boolean {
+    val others = events.filterNot { it.id == draftId }
+    // Historical COUNT rules need to visit earlier valid starts to retain RFC semantics.
+    // Bound both the length and count work of this optional synchronous preview.
+    return others.size <= 100 &&
+        others.sumOf { (it.repeat?.count ?: 0).toLong() } + (draftRule?.count ?: 0) <= 20_000L
+}
+
+internal fun calendarConflictPreview(
+    draft: Entry,
+    events: List<Entry>,
+    today: LocalDate = LocalDate.now(),
+    deviceZone: ZoneId = ZoneId.systemDefault(),
+): CalendarConflictPreview? {
+    val initial = calendarConflicts(draft, events, deviceZone)
+    if (initial.isNotEmpty()) return CalendarConflictPreview(draft, initial)
+    if (draft.repeat == null || !calendarCanPreviewRepeats(events, draft.id, draft.repeat)) return null
+    val first = maxOf(draft.day.plusDays(1), today)
+    // Inclusive 90-civil-day window; for an existing series it begins today.
+    val last = minOf(maxOf(draft.day, today).plusDays(89), CALENDAR_LAST_DAY)
+    if (first > last) return null
+    val proposedOccurrences = occurrencesBetween(listOf(draft), first, last)
+    if (proposedOccurrences.isEmpty()) return null
+    val others = events.filterNot { it.id == draft.id }
+    val from = maxOf(CALENDAR_FIRST_DAY, first.minusDays(3))
+    val to = minOf(CALENDAR_LAST_DAY, last.plusDays(3))
+    val occupied = (occurrencesBetween(others.filter { it.occurrenceDay == null }, from, to) +
+        others.filter { it.occurrenceDay != null && it.day in from..to })
+        .distinctBy { it.occurrenceKey }.mapNotNull { item ->
+            absoluteConflictSpan(item, deviceZone)?.let { item to it }
+        }.sortedWith(compareBy({ it.second.start }, { it.second.end }, { it.first.occurrenceKey }))
+    for (occurrence in proposedOccurrences) {
+        val span = absoluteConflictSpan(occurrence, deviceZone) ?: continue
+        val hits = occupied.filter { (_, busy) -> span.overlaps(busy) }.map { it.first }
+        if (hits.isNotEmpty()) return CalendarConflictPreview(occurrence, hits)
+    }
+    return null
 }
 
 /** A quarter-hour next opening and, if distinct, a same-date afternoon alternative. */
@@ -219,18 +260,22 @@ private fun ConflictBlock(colors: ConflictColors, modifier: Modifier = Modifier,
 
 @Composable
 internal fun CalendarConflictScreen(
-    draft: Entry, events: List<Entry>, onClose: () -> Unit, onSettings: () -> Unit,
+    preview: CalendarConflictPreview, events: List<Entry>, onClose: () -> Unit, onSettings: () -> Unit,
     onMove: (Int) -> Unit, onFind: () -> Unit, onKeep: () -> Unit,
 ) {
     val base = if(calendarDarkTheme()) conflictDark else conflictLight
     val colors = base.copy(page=TactileIvory,well=TactileCream,card=TactileIvory,
         border=TactileBorder,ink=TactileInk,muted=TactileMuted,blue=TactilePrimary)
+    val draft = preview.occurrence
     val workspace = LocalCalendarWorkspace.current
     val clock24 = workspace.clock24
     val deviceZone = ZoneId.systemDefault()
     val zone = draft.zoneId?.let { runCatching { calendarZone(it) }.getOrNull() } ?: deviceZone
-    val existing = remember(draft, events, deviceZone) { calendarConflicts(draft, events) }
-    val slots = remember(draft, events, deviceZone) { calendarRescheduleSlots(draft, events) }
+    val existing = preview.commitments
+    // A free slot for this occurrence is not a safe recommendation for an entire series.
+    val slots = remember(draft, events, deviceZone) {
+        if (draft.repeat != null) emptyList() else calendarRescheduleSlots(draft, events)
+    }
     val wallDuration = (draft.end ?: 0) - (draft.start ?: 0)
     val proposed = absoluteConflictSpan(draft, deviceZone)
     val closest = existing.firstOrNull()
@@ -256,7 +301,7 @@ internal fun CalendarConflictScreen(
                     ConflictLabel("Close", colors.muted)
                 }
                 Box(Modifier.size(35.dp, 43.dp).clickable(role = Role.Button, onClick = onSettings)
-                    .semantics { contentDescription = "Settings" }, contentAlignment = Alignment.Center) {
+                    .semantics { contentDescription = "Account & Settings" }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(24.dp).background(colors.profile, CircleShape), contentAlignment = Alignment.Center) {
                         ConflictGlyph("settings", colors.muted)
                     }
@@ -280,6 +325,9 @@ internal fun CalendarConflictScreen(
                             1 -> "This event overlaps an existing commitment on your ${workspace.bucket(existing.single().bucketId).name} calendar."
                             else -> "This event overlaps ${existing.size} existing commitments on your local calendars."
                         }, colors.ink)
+                        if (draft.repeat != null) ConflictLabel(
+                            "Showing one conflicting occurrence. Other dates may also overlap.",
+                            colors.muted, size = 11)
                     }
                 }
                 if (closest != null && closestSpan != null && proposed != null && overlap != null) {
@@ -321,10 +369,10 @@ internal fun CalendarConflictScreen(
                         onClick = { onMove(minute) },
                     )
                 }
-                if (slots.isEmpty() && existing.isNotEmpty())
+                if (slots.isEmpty() && existing.isNotEmpty() && draft.repeat == null)
                     ConflictLabel("No later same-day opening fits the current duration.", colors.muted,
                         Modifier.padding(horizontal = 10.dp), size = 11)
-                ConflictChoice("Find another time…", "Open date and time to choose a different slot",
+                ConflictChoice("Find another time…", if (draft.repeat != null) "Edit the series start and preview again" else "Open date and time to choose a different slot",
                     colors, "conflict-find-time", showChevron = false, onClick = onFind)
                 ConflictChoice(if (existing.isNotEmpty()) "Save anyway (Double-book)" else "Save event",
                     if (existing.isNotEmpty()) "Keep the overlapping schedule" else "Save the current date and time",

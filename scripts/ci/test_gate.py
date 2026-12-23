@@ -3,7 +3,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from gate import android, device, ios, scheme
+from gate import android, android_permissions, device, ios, scheme
 
 
 class GateTests(unittest.TestCase):
@@ -56,6 +56,40 @@ class GateTests(unittest.TestCase):
                        dict(devicesAndConfigurations=[{"device": {"platform": "iOS"}}])):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 ios(dict(synth, **change), ui=True)
+
+    def test_android_merged_apk_permissions(self):
+        marker = "com.grapsee.calendar.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        package = "package: com.grapsee.calendar\n"
+        internet = "uses-permission: name='android.permission.INTERNET'\n"
+        notices = "uses-permission: name='android.permission.POST_NOTIFICATIONS'\n"
+        signature = f"permission: {marker}\nuses-permission: name='{marker}'\n"
+        xml = (
+            "E: manifest (line=1)\n"
+            '  E: uses-permission (line=2)\n    A: android:name(0x01010003)="android.permission.INTERNET" (Raw: "android.permission.INTERNET")\n'
+            '  E: uses-permission (line=3)\n    A: android:name(0x01010003)="android.permission.POST_NOTIFICATIONS" (Raw: "android.permission.POST_NOTIFICATIONS")\n'
+            f'  E: permission (line=4)\n    A: android:name(0x01010003)="{marker}" (Raw: "{marker}")\n'
+            '    A: android:protectionLevel(0x01010009)=(type 0x11)0x2\n'
+            f'  E: uses-permission (line=5)\n    A: android:name(0x01010003)="{marker}" (Raw: "{marker}")\n'
+            "  E: application (line=6)\n"
+        )
+        report = package+internet+notices+signature
+        self.assertIn("existing app-owned AndroidX signature permission",android_permissions(report,xml))
+        self.assertIn("INTERNET and POST_NOTIFICATIONS only",android_permissions(package+notices+signature+internet,xml))
+        for malformed in (package+internet+signature, package+notices+signature, internet+notices+signature,
+                          package+internet+notices, report+notices,
+                          package.replace("com.grapsee.calendar","other.app")+internet+notices+signature,
+                          report+"uses-permission: name='android.permission.ACCESS_FINE_LOCATION'\n",
+                          report+"permission: com.grapsee.calendar.EXTRA\n",
+                          report+"uses-permission-sdk-23: name='android.permission.READ_CONTACTS'\n",
+                          package+internet+signature+"uses-permission: name='android.permission.POST_NOTIFICATIONS' maxSdkVersion='32'\n"):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                android_permissions(malformed,xml)
+        for malformed in ("",xml.replace("0x11)0x2","0x11)0x1"),xml.replace("0x11)0x2","0x11)0x12"),
+                          xml.replace("E: permission (line=4)","E: service (line=4)"),
+                          xml.replace('E: uses-permission (line=3)','E: uses-permission-sdk-23 (line=3)'),
+                          xml.replace('E: application (line=6)','E: uses-permission (line=6)\n A: android:name(0x01010003)="android.permission.READ_CONTACTS"')):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                android_permissions(report,malformed)
 
     def test_android_gate(self):
         with tempfile.TemporaryDirectory() as tmp:

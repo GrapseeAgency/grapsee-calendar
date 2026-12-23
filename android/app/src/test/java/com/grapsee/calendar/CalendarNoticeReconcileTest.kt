@@ -85,4 +85,43 @@ class CalendarNoticeReconcileTest {
         assertEquals(false,stillGeneric.single().record.manualTravel)
     }
 
+    @Test fun floatingAndAllDayUseTheNewWallClockButLockedEventsStayAbsolute() {
+        val eastern = ZoneId.of("America/New_York")
+        assertEquals(Instant.parse("2027-01-12T14:45:00Z"), originalNoticeTimes(event, day, prefs, eastern).single())
+        val locked = event.copy(zoneId = "UTC")
+        assertEquals(original, originalNoticeTimes(locked, day, prefs, eastern).single())
+        val allDay = event.copy(start = null, end = null)
+        assertEquals(Instant.parse("2027-01-12T14:00:00Z"), originalNoticeTimes(allDay, day, prefs, eastern).single())
+        assertFalse(record.copy(snoozed = false, originalZone = zone).usesCurrentClock(eastern))
+        assertTrue(record.copy(snoozed = false, originalZone = zone).usesCurrentClock(zone))
+        assertTrue(record.copy(snoozed = false).usesCurrentClock(eastern))
+        assertTrue(record.copy(originalZone = zone).usesCurrentClock(eastern))
+    }
+
+    @Test fun acceptedSnoozeKeepsElapsedDueAndSuppressesRebasedOriginal() {
+        val eastern = ZoneId.of("America/New_York")
+        val zoned = record.copy(originalZone = zone)
+        val rebased = Instant.parse("2027-01-12T14:45:00Z")
+        val freshDuplicate = zoned.copy(identity = zoned.identity.copy(originalAt = rebased),
+            originalZone = eastern) // A record from that zone still needs a valid elapsed due.
+        val restored = restoreNoticeSnoozes(listOf(zoned, zoned, freshDuplicate), listOf(event), prefs, now, eastern).single()
+        assertEquals(due, restored.record.due)
+        assertEquals(original, restored.record.identity.originalAt)
+        assertEquals(rebased, restored.currentOriginal.originalAt)
+        assertEquals(event.id, restored.currentOriginal.eventId)
+        val back = restoreNoticeSnoozes(listOf(restored.record), listOf(event), prefs, now, zone).single()
+        assertEquals(original, back.currentOriginal.originalAt)
+        assertEquals(due, back.record.due)
+    }
+
+    @Test fun rebaseDoesNotBypassQuietHoursOrChangedPreferences() {
+        val eastern = ZoneId.of("America/New_York")
+        val existing = record.copy(originalZone = zone)
+        assertTrue(restoreNoticeSnoozes(listOf(existing), listOf(event),
+            prefs.copy(quietStart = 270, quietEnd = 300), now, eastern).isEmpty())
+        assertTrue(restoreNoticeSnoozes(listOf(existing), listOf(event),
+            prefs.copy(firstLead = 30), now, eastern).isEmpty())
+        assertTrue(restoreNoticeSnoozes(listOf(existing), listOf(event.copy(start = 615)),
+            prefs, now, eastern).isEmpty())
+    }
 }

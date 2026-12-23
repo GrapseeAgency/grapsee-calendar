@@ -32,7 +32,8 @@ class CalendarDataTactileInstrumentedTest {
             val backup = store.backups.save(emptyList())
             MainActivity.storeProvider = { Store(it,name) }
             ActivityScenario.launch(MainActivity::class.java).use {
-                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithContentDescription("Account & Settings").performClick()
+                compose.onNodeWithTag("account-general").performScrollTo().performClick()
                 compose.onNodeWithText("Backup & Restore",substring=false).performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-data-management").assertIsDisplayed()
 

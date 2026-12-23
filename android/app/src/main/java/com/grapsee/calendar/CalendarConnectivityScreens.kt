@@ -29,6 +29,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 internal data class CalendarLinkPreferences(
     val videoProvider: String = "google",
@@ -68,6 +71,17 @@ private data class ConnectivityPalette(val page:Color,val paper:Color,val card:C
     ConnectivityPalette(Color(0xff17191d),Color(0xff22252b),Color(0xff25282e),Color(0xff44474d),Color(0xfff4f2ec),Color(0xffc7c4bb),Color(0xffa5c2ff),Color(0xff293e61),Color(0xff272a30),Color(0xff284638),Color(0xff97caa2),Color(0xff39352c),Color(0xff6a6046))
 else ConnectivityPalette(Color(0xfffaf7f2),Color(0xfffcfbf7),Color(0xfffcfbf7),Color(0xffd8d4cb),Color(0xff10120f),Color(0xff595750),Color(0xff285acc),Color(0xffe3e9f9),Color.White,Color(0xffe1eee4),Color(0xff4e9e71),Color(0xfffff7ea),Color(0xffdacaa5))
 private val connectShape=RoundedCornerShape(10.dp)
+/** Opens only the explicitly selected provider page, without event metadata or account access. */
+private fun openVideoProvider(context:Context,provider:String):Boolean {
+    val destination=when(provider) {
+        "google"->"https://meet.google.com/"
+        "zoom"->"https://www.zoom.com/"
+        "teams"->"https://www.microsoft.com/en-us/microsoft-teams/group-chat-software"
+        else->return false
+    }
+    val intent=Intent(Intent.ACTION_VIEW,Uri.parse(destination)).addCategory(Intent.CATEGORY_BROWSABLE)
+    return runCatching {context.startActivity(intent);true}.getOrDefault(false)
+}
 private val videoOptions=listOf("google" to "Google Meet","zoom" to "Zoom Meetings","teams" to "Microsoft Teams","manual" to "Custom link")
 private val mapOptions=listOf("system" to "System Maps","google" to "Google Maps","osm" to "OpenStreetMap")
 private fun labelOf(options:List<Pair<String,String>>,value:String)=options.firstOrNull{it.first==value}?.second ?: options.first().second
@@ -119,14 +133,17 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
         }
     }
 }
-@Composable private fun ConnectivityHeader(title:String,p:ConnectivityPalette,onBack:()->Unit,onDone:(()->Unit)?=null){
+@Composable private fun ConnectivityHeader(title:String,p:ConnectivityPalette,onBack:()->Unit,onDone:(()->Unit)?=null,onAccount:()->Unit){
     val safeTop=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     Spacer(Modifier.height((41.5.dp-safeTop).coerceIn(0.dp,24.dp)))
     Row(Modifier.fillMaxWidth().heightIn(min=46.5.dp).padding(start=8.dp,end=13.dp),verticalAlignment=Alignment.CenterVertically){
         Box(Modifier.size(30.dp,44.dp).clickable(onClick=onBack).semantics{contentDescription="Back"},contentAlignment=Alignment.Center){ConnectivityGlyph("back",p.secondary)}
         Text(title,Modifier.weight(1f),fontSize=17.sp,lineHeight=21.sp,fontWeight=FontWeight.SemiBold,color=p.ink)
         if(onDone!=null)Text("Done",Modifier.clickable(role=Role.Button,onClick=onDone).padding(horizontal=10.dp,vertical=10.dp),fontSize=13.sp,fontWeight=FontWeight.Medium,color=p.blue)
-        Box(Modifier.size(24.dp).background(p.line,CircleShape),contentAlignment=Alignment.Center){ConnectivityGlyph("person",p.secondary)}
+        Box(Modifier.size(44.dp).clickable(role=Role.Button,onClick=onAccount).semantics{contentDescription="Account & Settings"},
+            contentAlignment=Alignment.Center) {
+            Box(Modifier.size(24.dp).background(p.line,CircleShape),contentAlignment=Alignment.Center){ConnectivityGlyph("person",p.secondary)}
+        }
     }
     HorizontalDivider(thickness=.65.dp,color=p.line)
 }
@@ -212,17 +229,20 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
 @Composable
 internal fun CalendarLinksScreen(prefs:CalendarLinkPreferences,events:List<Entry>,onSave:(CalendarLinkPreferences)->Unit,onBack:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit){
     val p=connectivityPalette()
+    val context=LocalContext.current
     var draft by remember { mutableStateOf(prefs) }
     var chooser by remember { mutableStateOf("") }
     var explanation by remember { mutableStateOf<Pair<String,String>?>(null) }
     var discard by remember { mutableStateOf("") }
+    val openAccount=LocalCalendarAccountNavigation.current
     val venues=venuesFrom(events,draft)
     fun back(){if(draft==prefs)onBack() else discard="back"}
     fun quick(){if(draft==prefs)onQuickAdd() else discard="quick"}
     fun detail(title:String,message:String){explanation=title to message}
     BackHandler{back()}
     Column(Modifier.fillMaxSize().background(p.paper).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-links-settings")){
-        ConnectivityHeader("Location & Video Calls",p,{back()},{onSave(draft)})
+        ConnectivityHeader("Location & Video Calls",p,{back()},{onSave(draft)},
+            {if(draft==prefs)openAccount() else discard="account"})
         Box(Modifier.weight(1f).background(p.page)){
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=14.dp).padding(top=14.dp,bottom=58.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
                 ConnectivityGroup("DEFAULT VIDEO CONFERENCING",p,indent=true){
@@ -266,7 +286,15 @@ internal fun CalendarLinksScreen(prefs:CalendarLinkPreferences,events:List<Entry
                     })
                 }
             }
-            TactileFooter(dismiss={TactileAction("Cancel",{chooser=""})})
+            TactileFooter(dismiss={TactileAction("Cancel",{chooser=""})},
+                confirm=if(chooser=="video" && current!="manual") {
+                    { TactileAction("Open selected provider",{
+                        chooser=""
+                        if(!openVideoProvider(context,current)) detail("Could not open the provider",
+                            "No browser opened this page. You can still paste a meeting link into an event.")
+                    },primary=true) }
+                } else null)
+
         }
     }
     if(chooser=="venues"){
@@ -288,22 +316,25 @@ internal fun CalendarLinksScreen(prefs:CalendarLinkPreferences,events:List<Entry
         confirmButton={TactileAction("OK",{explanation=null},primary=true)},
         dismissButton=if(title=="Travel Time Estimates"){{TactileAction("Alert settings",{explanation=null;if(draft==prefs)onAlerts() else discard="alerts"})}} else null)}
     if(discard.isNotEmpty())TactileAlert(onDismissRequest={discard=""},title={Text("Discard changes?")},text={Text("Your location and video preferences have not been saved.")},confirmButton={TactileAction("Discard",{
-        val route=discard;discard="";when(route){"quick"->onQuickAdd();"alerts"->onAlerts();else->onBack()}
+        val route=discard;discard="";when(route){"quick"->onQuickAdd();"alerts"->onAlerts();"account"->openAccount();else->onBack()}
     },dangerous=true)},dismissButton={TactileAction("Keep editing",{discard=""})})
 
 }
 
 @Composable
-internal fun CalendarOfflineScreen(workspace:CalendarWorkspace,events:List<Entry>,storageBytes:Long,verify:()->String,onManage:()->Unit,onBack:()->Unit){
+internal fun CalendarOfflineScreen(workspace:CalendarWorkspace,events:List<Entry>,storageBytes:Long,verify:suspend ()->String,onManage:()->Unit,onBack:()->Unit){
     val p=connectivityPalette()
     var verification by remember { mutableStateOf<String?>(null) }
+    var verifying by remember { mutableStateOf(false) }
+    val verifierScope=rememberCoroutineScope()
+    val openAccount=LocalCalendarAccountNavigation.current
     var explanation by remember { mutableStateOf<Pair<String,String>?>(null) }
     val storedLocations=venuesFrom(events,workspace.links).size
     val storedLinks=events.count{it.url.isNotBlank()}
     fun detail(t:String,m:String){explanation=t to m}
     BackHandler(onBack=onBack)
     Column(Modifier.fillMaxSize().background(p.paper).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-offline-status")){
-        ConnectivityHeader("Local-First & Offline Status",p,onBack)
+        ConnectivityHeader("Local-First & Offline Status",p,onBack,onAccount=openAccount)
         Column(Modifier.weight(1f).background(p.page).verticalScroll(rememberScrollState()).padding(horizontal=14.dp).padding(top=13.5.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
             Row(Modifier.fillMaxWidth().heightIn(min=70.dp).shadow(1.dp,connectShape).clip(connectShape).background(p.warm).border(.7.dp,p.warmLine,connectShape)
                 .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.Top){
@@ -333,12 +364,29 @@ internal fun CalendarOfflineScreen(workspace:CalendarWorkspace,events:List<Entry
                 ConnectivityRow("Attachments Offline",p,"Not supported",action={detail("Attachments Offline","Calendar stores event notes and URLs, not downloaded file attachments.")},compact=true,emphasis=false,last=true)
             }
             ConnectivityGroup("DIAGNOSTICS & TOOLS",p){
-                ConnectivityRow("Verify Database Integrity",p,if(verification?.startsWith("Pass ·")==true)"Pass (local files)" else if(verification!=null)"Verification failed" else "Run verification",
-                    valueIcon=if(verification?.startsWith("Pass ·")==true)"check" else null,action={
-                    val result=runCatching(verify).getOrElse{"Verification failed"}
-                    verification=result
-                    detail("Local Data Verification",result)
-                },compact=true,emphasis=false)
+                ConnectivityRow("Verify Database Integrity",p,when {
+                    verifying -> "Checking local files"
+                    verification?.startsWith("Pass ·")==true -> "Pass (local files)"
+                    verification!=null -> "Verification failed"
+                    else -> "Run verification"
+                },valueIcon=if(verification?.startsWith("Pass ·")==true)"check" else null,
+                    action=if(verifying)null else ({
+                        verifying=true
+                        verifierScope.launch {
+                            try {
+                                val result=verify()
+                                verification=result
+                                detail("Local Data Verification",result)
+                            } catch(cancelled:CancellationException) {
+                                throw cancelled
+                            } catch(_:Exception) {
+                                verification="Verification failed. Your local files were not changed."
+                                detail("Local Data Verification",verification.orEmpty())
+                            } finally {
+                                verifying=false
+                            }
+                        }
+                    }),compact=true,emphasis=false)
                 ConnectivityRow("Force Sync Check",p,"Check status",badge=true,action={detail("Sync Status","There is no sync service or remote account configured. Calendar continues to operate on its local files.")},compact=true,emphasis=false,last=true,targetHeight=32.4f,valueIcon="refresh")
             }
         }

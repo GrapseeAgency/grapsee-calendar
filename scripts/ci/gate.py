@@ -55,6 +55,89 @@ def android(folder):
     return f"Android: {sum(map(len, counts.values()))} distinct test cases passed"
 
 
+ANDROID_OS_PERMISSIONS = {"android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS"}
+# The exact existing AndroidX app-owned signature permission was already
+# present in the 618b7ae APK. It is not a new OS capability and must retain
+# signature protection; do not remove it just to produce a smaller list.
+ANDROIDX_RECEIVER_PERMISSION = "com.grapsee.calendar.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+
+
+def _manifest_permission_entries(xmltree):
+    """Read permission attributes from SDK aapt dump xmltree output."""
+    result = []
+    current = None
+    for line in xmltree.splitlines():
+        element = re.match(r"^\s*E: ([^ ]+) \(line=\d+\)\s*$", line)
+        if element:
+            name = element[1]
+            current = (name,{}) if name == "permission" or name.startswith("uses-permission") else None
+            if current is not None:
+                result.append(current)
+            continue
+        if current is None:
+            continue
+        attribute = re.match(r"^\s*A: android:([A-Za-z]+)\(0x[0-9a-fA-F]+\)=(.+)$",line)
+        if attribute:
+            key, value = attribute.groups()
+            if key in current[1]:
+                raise ValueError("Duplicate merged manifest permission attribute")
+            current[1][key] = value.strip()
+    return result
+
+
+def android_permissions(report, xmltree):
+    """Verify actual SDK aapt reports for the merged APK, not just source XML."""
+    expected = ANDROID_OS_PERMISSIONS | {ANDROIDX_RECEIVER_PERMISSION}
+    package_seen = False
+    requested, declared = set(), set()
+    for raw in report.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line == "package: com.grapsee.calendar" and not package_seen:
+            package_seen = True
+            continue
+        permission = re.fullmatch(r"uses-permission: name='([^']+)'", line)
+        declaration = re.fullmatch(r"permission: (?:name='([^']+)'|([^ ]+))",line)
+        if permission:
+            value = permission[1]
+            if value not in expected or value in requested:
+                raise ValueError("Unexpected or duplicate merged APK permission")
+            requested.add(value)
+        elif declaration:
+            value = declaration[1] or declaration[2]
+            if value != ANDROIDX_RECEIVER_PERMISSION or value in declared:
+                raise ValueError("Unexpected or duplicate merged APK permission declaration")
+            declared.add(value)
+        else:
+            raise ValueError("Unexpected merged APK permission entry")
+    if not package_seen or requested != expected or declared != {ANDROIDX_RECEIVER_PERMISSION}:
+        raise ValueError("Merged APK permissions differ from approved capabilities and existing AndroidX marker")
+    xml_requested, xml_declared = set(), set()
+    for tag, attrs in _manifest_permission_entries(xmltree):
+        raw_name = attrs.get("name","")
+        match = re.fullmatch(r'"([^"]+)"(?: \(Raw: "\1"\))?', raw_name)
+        if not match:
+            raise ValueError("Missing or ambiguous merged manifest permission name")
+        name = match[1]
+        if tag == "uses-permission":
+            if name not in expected or name in xml_requested or set(attrs) != {"name"}:
+                raise ValueError("Unexpected merged manifest permission request")
+            xml_requested.add(name)
+        elif tag == "permission":
+            level = attrs.get("protectionLevel","")
+            if name != ANDROIDX_RECEIVER_PERMISSION or name in xml_declared or not re.fullmatch(r"\(type 0x1[01]\)0x0*2",level):
+                raise ValueError("AndroidX receiver permission is not proven signature-only")
+            if set(attrs) != {"name","protectionLevel"}:
+                raise ValueError("Unexpected AndroidX permission declaration attributes")
+            xml_declared.add(name)
+        else:
+            raise ValueError("Unexpected SDK-specific merged permission")
+    if xml_requested != expected or xml_declared != {ANDROIDX_RECEIVER_PERMISSION}:
+        raise ValueError("Merged manifest does not corroborate approved permissions and AndroidX signature declaration")
+    return "Android merged APK permissions: INTERNET and POST_NOTIFICATIONS only, plus existing app-owned AndroidX signature permission"
+
+
 def ios(summary, *, ui=False):
     floor, suite = (19, 'UI tests') if ui else (8, 'package tests')
     passed = summary["passedTests"]
@@ -69,9 +152,13 @@ def ios(summary, *, ui=False):
 
 
 if __name__ == "__main__":
-    mode, path = sys.argv[1:]
+    mode, path, *extra = sys.argv[1:]
     if mode == "android":
         print(android(path))
+    elif mode == "android-permissions":
+        if len(extra) != 1:
+            raise ValueError("Both SDK aapt permission and manifest reports are required")
+        print(android_permissions(Path(path).read_text(),Path(extra[0]).read_text()))
     elif mode == "ios-ui":
         print(ios(json.loads(Path(path).read_text()), ui=True))
     else:

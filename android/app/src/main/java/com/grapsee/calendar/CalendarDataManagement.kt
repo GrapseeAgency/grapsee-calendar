@@ -28,10 +28,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -121,12 +119,14 @@ private fun DataGroup(label: String, colors: DataColors, content: @Composable Co
 private fun DataRow(label: String, colors: DataColors, value: String? = null, caption: String? = null,
                     tag: String? = null, danger: Boolean = false, badge: Boolean = false, last: Boolean = false,
                     height: Dp = if(caption==null) dataRowHeight else 45.3.dp,
+                    accessibilityState: String? = null,
                     action: (() -> Unit)? = null) {
     val titleInk = if(danger) colors.danger else colors.text
     val valueInk = if(danger) colors.danger else colors.muted
     BoxWithConstraints(Modifier.fillMaxWidth()
         .then(if(tag!=null) Modifier.testTag(tag) else Modifier)
-        .then(if(action!=null) Modifier.clickable(role=Role.Button,onClick=action) else Modifier)) {
+        .then(if(action!=null) Modifier.clickable(role=Role.Button,onClick=action) else Modifier)
+        .then(if(accessibilityState!=null) Modifier.semantics { stateDescription=accessibilityState } else Modifier)) {
         val scaled = LocalDensity.current.fontScale > 1.25f
         val crowded = maxWidth < 325.dp && value!=null && label.length + value.length > 37
         val stacked = scaled || crowded
@@ -263,6 +263,7 @@ internal fun CalendarDataScreen(
         if(from!=start || through!=end) redact()
         from=start;through=end;pane=null
     }
+    val openAccount=LocalCalendarAccountNavigation.current
     BackHandler(onBack=onBack)
     ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing=0.sp)) {
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing)
@@ -279,8 +280,8 @@ internal fun CalendarDataScreen(
             }
             Text("Export & Data Management",Modifier.weight(1f),color=colors.text,fontSize=17.sp,lineHeight=21.sp,
                 fontWeight=FontWeight.SemiBold)
-            Box(Modifier.size(26.dp,44.dp).clickable(role=Role.Button){pane="profile"}
-                .semantics{contentDescription="Calendar profile and privacy"},contentAlignment=Alignment.Center) {
+            Box(Modifier.size(44.dp).clickable(role=Role.Button,onClick=openAccount)
+                .semantics{contentDescription="Account & Settings"},contentAlignment=Alignment.Center) {
                 Box(Modifier.size(24.dp).background(colors.chip,CircleShape),contentAlignment=Alignment.Center) {
                     DataIcon(DataGlyph.PERSON,colors.muted,Modifier.size(16.dp))
                 }
@@ -292,12 +293,16 @@ internal fun CalendarDataScreen(
             DataGroup("EXPORT CALENDAR DATA (.ICS / JSON)",colors) {
                 DataRow("Export Format",colors,if(json) "Calendar JSON (.json)" else "iCalendar (.ics) – Standard",
                     tag="calendar-data-format",action={pane="format"})
-                DataRow("Calendars to Include",colors,tag="calendar-data-calendars",action={pendingIds=ids;pane="calendars"})
-                Row(Modifier.fillMaxWidth().heightIn(min=dataRowHeight).clickable(role=Role.Button){pendingIds=ids;pane="calendars"}
+                val calendarSummary=if(ids.isEmpty()) "None selected" else "${ids.size} selected ($names)"
+                DataRow("Calendars to Include",colors,tag="calendar-data-calendars",
+                    accessibilityState=calendarSummary,action={pendingIds=ids;pane="calendars"})
+                // This is the visual value of the preceding action, not a second
+                // indistinguishable button. Its full text is on that action.
+                Row(Modifier.fillMaxWidth().heightIn(min=dataRowHeight).clearAndSetSemantics {}
                     .padding(horizontal=dataInner,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text(if(ids.isEmpty()) "None selected" else "${ids.size} selected ($names)",
-                        Modifier.weight(1f),color=colors.muted,fontSize=11.75.sp,lineHeight=15.sp,textAlign=TextAlign.End)
-                    Spacer(Modifier.width(6.dp));DataIcon(DataGlyph.CHEVRON,colors.muted.copy(alpha=.6f),Modifier.size(11.dp))
+                    Text(calendarSummary,Modifier.weight(1f),color=colors.muted,fontSize=11.75.sp,
+                        lineHeight=15.sp,textAlign=TextAlign.End)
+                    Spacer(Modifier.width(17.dp))
                 }
                 HorizontalDivider(Modifier.padding(start=dataInner),thickness=dataRule,color=colors.stroke)
                 DataRow("Date Range",colors,if(from==null && through==null) "All time ($relative)" else relative,
@@ -362,14 +367,14 @@ internal fun CalendarDataScreen(
             DataModalBody {
                 TactileOption("iCalendar (.ics)","Standard calendar interchange",
                     glyph=TactileGlyph.Ics,cue=TactileCue.Check,
-                    selected=!json,modifier=dataRadio("calendar-data-format-ics",!json)) {
+                    selected=!json,modifier=dataRadio("calendar-data-format-ics")) {
                     if(json) redact()
                     json=false
                     pane=null
                 }
                 TactileOption("Calendar JSON (.json)","Structured saved event records",
                     glyph=TactileGlyph.Json,cue=TactileCue.Check,
-                    selected=json,modifier=dataRadio("calendar-data-format-json",json)) {
+                    selected=json,modifier=dataRadio("calendar-data-format-json")) {
                     if(!json) redact()
                     json=true
                     pane=null
@@ -418,7 +423,7 @@ internal fun CalendarDataScreen(
                 val customSelected=!unbounded && (from to through)!=recent && (from to through)!=thisYear
                 TactileOption("Custom range…","Choose exact start and end dates",glyph=TactileGlyph.CalendarCheck,
                     cue=TactileCue.Check,selected=customSelected,
-                    modifier=dataRadio("calendar-data-range-custom",customSelected)) {
+                    modifier=dataRadio("calendar-data-range-custom")) {
                     rangeStart=from ?: today
                     rangeEnd=through ?: today
                     pane="custom"
@@ -458,11 +463,6 @@ internal fun CalendarDataScreen(
                 TactileFooter(dismiss={ TactileAction("Cancel",close) },
                     confirm={ TactileAction("Done",{notes=pendingNotes;details=pendingDetails;pane=null},primary=true) })
             }
-        }
-        "profile" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-profile-dialog")) {
-            TactileHeader("Local Calendar","Calendar stores events locally and does not sync them to Grapsee. You choose where each export is saved.",
-                status="Local-first")
-            TactileFooter(confirm={ TactileAction("Done",close,primary=true) })
         }
         "attachments" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-attachments-dialog")) {
             TactileHeader("Attachment Cache","This Calendar does not store attachments. There is no cache to clear.")
@@ -549,22 +549,16 @@ private fun DataRangeOption(title: String, subtitle: String, selected: Boolean, 
                             glyph: TactileGlyph, action: () -> Unit) {
     TactileOption(title,subtitle,glyph=glyph,
         cue=TactileCue.Check,selected=selected,
-        modifier=dataRadio(tag,selected),onClick=action)
+        modifier=dataRadio(tag),onClick=action)
 }
 
-private fun dataRadio(tag: String, checked: Boolean): Modifier = Modifier.testTag(tag).semantics {
-    role=Role.RadioButton
-    selected=checked
-}
+private fun dataRadio(tag: String): Modifier = Modifier.testTag(tag)
 
 @Composable
 private fun DataModalToggle(title: String, subtitle: String, checked: Boolean, kind: Role,
                             tag: String, glyph: TactileGlyph, action: () -> Unit) {
     TactileOption(title,subtitle,glyph=glyph,cue=if(checked) TactileCue.Check else TactileCue.None,
-        selected=checked,modifier=Modifier.testTag(tag).semantics {
-            role=kind
-            toggleableState=if(checked) ToggleableState.On else ToggleableState.Off
-        },onClick=action)
+        selected=checked,modifier=Modifier.testTag(tag),toggleRole=kind,onClick=action)
 }
 
 @Composable

@@ -32,11 +32,14 @@ data class Entry(
     // Read-only generated rows. Codec and CalendarExport accept saved entries only.
     val occurrenceDay: LocalDate? = null,
     internal val seriesStartDay: LocalDate? = null,
+    internal val displaySegment: Int? = null,
 ) {
-    val occurrenceKey: String get() = occurrenceDay?.let { "$id@$it" } ?: id
+    val sourceOccurrenceKey: String get() = occurrenceDay?.let { if(it==seriesStartDay)id else "$id@$it" } ?: id
+    val occurrenceKey: String get() = displaySegment?.let { "$sourceOccurrenceKey#$day#$it" } ?: sourceOccurrenceKey
     val bucketId: String get() = calendarId ?: category.wire
 
     fun validate(): Entry {
+        require(displaySegment==null) { "Save the original series, not a device display segment." }
         require(
             id.isNotBlank() && title.isNotBlank() && title == title.trim() && title.length <= 160
         ) {

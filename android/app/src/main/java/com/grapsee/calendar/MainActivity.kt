@@ -1,5 +1,6 @@
 package com.grapsee.calendar
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
@@ -65,6 +66,8 @@ open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val exportWriter = ViewModelProvider(this)[CalendarPickerExportWriter::class.java]
+        val accountOwner = if (javaClass == MainActivity::class.java)
+            ViewModelProvider(this)[CalendarNativeAccountOwner::class.java] else null
         enableEdgeToEdge()
         setContent {
             val colors =
@@ -81,7 +84,7 @@ open class MainActivity : ComponentActivity() {
                     )
             MaterialTheme(colorScheme = colors) {
                 CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
-                    javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput)
+                    javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput, accountOwner)
             }
         }
     }
@@ -145,8 +148,12 @@ private fun CalendarScreen(
     allowNotices: Boolean,
     exportWriter: CalendarPickerExportWriter,
     newQuickInput: () -> String,
+    accountOwner: CalendarNativeAccountOwner?,
 ) {
     val ctx = LocalContext.current
+    val nativeLinkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        accountOwner?.browserResult(result.data.takeIf { result.resultCode == Activity.RESULT_OK })
+    }
     val store = remember { openStore(ctx.applicationContext) }
     val fallbackWorkspace = remember { openDefaults() }
     val scope = rememberCoroutineScope()
@@ -160,6 +167,8 @@ private fun CalendarScreen(
     var committedAutoBackup by remember { mutableStateOf(false) }
     var data by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var workspace by remember { mutableStateOf(fallbackWorkspace) }
+    var savedWorkspace by remember { mutableStateOf(fallbackWorkspace) }
+    var settingsRevision by remember { mutableLongStateOf(0L) }
     var workspaceReady by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -186,6 +195,19 @@ private fun CalendarScreen(
     fun push(key: String) { if (routes.last() != key) routes = ArrayList(routes + key) }
     fun back() { if (routes.size > 1 && !busy) routes = ArrayList(routes.dropLast(1)) }
     fun home() { routes = arrayListOf("home") }
+    fun showAccount() {
+        if (busy || routes.last() == "account") return
+        val prior = routes.lastIndexOf("account")
+        // Reuse an earlier account screen only if it does not discard an editor above it.
+        if (prior >= 0 && routes.lastIndexOf("editor") < prior) {
+            routes = ArrayList(routes.take(prior + 1))
+        } else push("account")
+    }
+    fun protectOpenDraft(): Boolean {
+        if ("editor" !in routes) return false
+        error = "An event draft is already open. Go back to finish or cancel it first."
+        return true
+    }
     BackHandler(routes.size > 1) { back() }
 
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -234,6 +256,7 @@ private fun CalendarScreen(
         workspaceReady = false
         val prefs = withContext(Dispatchers.IO) { runCatching { store.workspace.load(fallbackWorkspace) } }
         workspace = prefs.getOrDefault(fallbackWorkspace)
+        savedWorkspace = workspace
         workspaceReady = prefs.isSuccess
         committedNotice = prefs.getOrNull()?.notice
         committedAutoBackup=prefs.getOrNull()?.autoBackup == true
@@ -265,10 +288,13 @@ private fun CalendarScreen(
             }
         }
     }
-    val searchEvents by remember(data,today) { derivedStateOf {
+    val displayZone=rememberCalendarDisplayZone()
+    val searchEvents by remember(data,today,displayZone) { derivedStateOf {
         val from=today.minusYears(1)
         val to=today.plusYears(1)
-        occurrencesBetween(data,from,to) + data.filter { it.day !in from..to }
+        val near=projectDeviceOccurrences(data,from,to,displayZone)
+        val remote=data.flatMap { projectDeviceOccurrence(it,it.day,displayZone) }.filter { it.day !in from..to }
+        (near+remote).distinctBy{it.occurrenceKey}
     } }
 
     fun showDetail(event: Entry) {
@@ -277,8 +303,8 @@ private fun CalendarScreen(
         detailDate = event.occurrenceDay?.toString()
         push("detail")
     }
-    fun newDraft(target: LocalDate, minute: Int? = null, title: String = "", copy: Entry? = null) {
-        if (!ready || busy) return
+    fun newDraft(target: LocalDate, minute: Int? = null, title: String = "", copy: Entry? = null): Boolean {
+        if (!ready || busy || protectOpenDraft()) return false
         stateHolder.removeState("editor")
         editorId = null
         quickSeedWire=null
@@ -291,8 +317,10 @@ private fun CalendarScreen(
         templateRepeat = null
         duplicateOf = copy?.id
         push("editor")
+        return true
     }
-    fun edit(event: Entry) {
+    fun edit(event: Entry): Boolean {
+        if (!ready || busy || protectOpenDraft()) return false
         stateHolder.removeState("editor")
         editorId = event.id
         quickSeedWire=null
@@ -303,31 +331,39 @@ private fun CalendarScreen(
         templateRepeat = null
         duplicateOf = null
         push("editor")
+        return true
     }
     fun updateWorkspace(next: CalendarWorkspace) {
         if (!workspaceReady) {
             error = "Saved settings could not be opened; this change was not saved."
             return
         }
-        val before = workspace
+        val revision = ++settingsRevision
         workspace = next
         scope.launch {
-            runCatching { settingsWrites.withLock { withContext(Dispatchers.IO) { store.workspace.save(next) } } }
-                .onSuccess { committedNotice = next.notice;committedAutoBackup=next.autoBackup }
-                .onFailure {
-                    if (workspace == next) workspace = before
-                    error = it.message?.takeIf(String::isNotBlank) ?: "Could not save these settings."
+            settingsWrites.withLock {
+                try {
+                    withContext(Dispatchers.IO) { store.workspace.save(next) }
+                    savedWorkspace = next
+                    committedNotice = next.notice
+                    committedAutoBackup = next.autoBackup
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (settingsRevision == revision) workspace = savedWorkspace
+                    error = "Could not save these settings. The last saved settings are still available."
                 }
+            }
         }
     }
     fun startQuickDraft(draft:Entry) {
-        if(!ready||busy)return
-        newDraft(draft.day,draft.start,draft.title)
+        if(!newDraft(draft.day,draft.start,draft.title))return
         val seed=draft.copy(id=draftId)
         quickSeedWire=Codec.encode(listOf(seed))
         quickOpen=false
     }
     fun handleShortcut(command:String) {
+        if (command!="guide" && protectOpenDraft()) return
         when(command) {
             "quick" -> {if(ready&&!busy){home();quickOpen=true}}
             "guide" -> if(current!="shortcuts")push("shortcuts")
@@ -344,7 +380,7 @@ private fun CalendarScreen(
         if (inEditor) {
             draftDayKey = templateDate ?: draftDayKey
             back()
-        } else newDraft(day)
+        } else if(!newDraft(day)) return
         // Reset the fields only after an explicit choice; keep editorId and identity
         // when applying to an existing draft rather than creating another event.
         stateHolder.removeState("editor")
@@ -465,18 +501,21 @@ private fun CalendarScreen(
                 .onFailure { error="Could not change saved events. Calendar did not reset the workspace." }
         }
     }
-    fun integrityLabel():String = runCatching {
-        val body=store.load()
-        val settings=store.workspace.load(fallbackWorkspace)
-        "Pass · ${body.size} events, ${settings.templates.size} templates"
-    }.getOrElse { "Could not verify the local files. Nothing changed." }
+    suspend fun integrityLabel():String = withContext(Dispatchers.IO) {
+        runCatching {
+            val body=store.load()
+            val settings=store.workspace.load(fallbackWorkspace)
+            "Pass · ${body.size} events, ${settings.templates.size} templates"
+        }.getOrElse { "Could not verify the local files. Nothing changed." }
+    }
     fun requestExport(id: String) {
         if (busy || exportWriter.writing || exportPending) return
         includeNotes = false
         exportTarget = id
     }
 
-    CompositionLocalProvider(LocalCalendarWorkspace provides workspace) {
+    CompositionLocalProvider(LocalCalendarWorkspace provides workspace,
+        LocalCalendarDisplayZone provides displayZone,LocalCalendarAccountNavigation provides ::showAccount) {
         val dark = calendarDarkTheme()
         val selectedColors = if (dark) darkColorScheme(primary = Color(0xffa9c0ff)) else
             lightColorScheme(primary = Color(0xff305cb8), surface = Color(0xfffaf9f4), background = Color(0xfffaf9f4))
@@ -496,32 +535,42 @@ private fun CalendarScreen(
                         onNewAt = { date, minute -> newDraft(date, minute) },
                         onSearch = { push("search") },
                         onCalendars = { push("calendars") },
-                        onSettings = { push("settings") },
+                        onSettings = ::showAccount,
                         onShowWeekNumbers = { updateWorkspace(workspace.copy(showWeekNumbers=it)) },
                         externalShortcut=shortcutRequest,onShortcutHandled={shortcutRequest=null},onAppShortcut=::handleShortcut,
                     )
                     "search" -> CalendarSearchScreen(
                         searchEvents, workspace.calendars, today, "", ::back, ::showDetail,
-                        { text -> newDraft(day, title = text) }, { push("settings") },
+                        { text -> newDraft(day, title = text) }, ::showAccount,
                     )
-                    "calendars" -> CalendarSetsScreen(data, workspace, ::updateWorkspace, ::back) { push("settings") }
+                    "calendars" -> CalendarSetsScreen(data, workspace, ::updateWorkspace, ::back, ::showAccount)
                     "templates" -> CalendarTemplatesScreen(
                         workspace, ::updateWorkspace, ::back,
                         { template ->
                             if (routes.size >= 2 && routes[routes.lastIndex - 1] == "editor")
                                 pendingTemplate = template.id
                             else applyTemplate(template)
-                        }, { push("settings") },
+                        }, ::showAccount,
                     )
-                    "settings" -> CalendarSettingsScreen(
+                    "account" -> CalendarAccountPanel(
+                        workspace, ::back, onGeneral={push("settings")}, onCalendars={push("calendars")},
+                        onAppearance={push("appearance")}, onTemplates={push("templates")}, onAlerts={push("alerts")},
+                        onLocations={push("links")}, onPrivacy={push("offline")}, onData={push("data")},
+                        native = accountOwner?.ui ?: CalendarNativeAccountUi(),
+                        onPanelOpened = { accountOwner?.panelOpened() },
+                        onNativeLink = { accountOwner?.link { nativeLinkLauncher.launch(it) } },
+                        onNativeUnlink = { accountOwner?.unlink() },
+                    )
+                    "settings","appearance" -> CalendarSettingsScreen(
                         workspace, data.size, store.storageBytes(), ::updateWorkspace, ::back,
                         { push("data") }, { newDraft(day) }, { push("alerts") },
                         {push("links")},{push("shortcuts")},{push("data")},{push("offline")},
+                        appearanceOnly = current=="appearance",
                     )
                     "links" -> CalendarLinksScreen(workspace.links,data,
                         onSave={updateWorkspace(workspace.copy(links=it));back()},onBack=::back,
                         onQuickAdd={handleShortcut("quick")},onAlerts={push("alerts")})
-                    "shortcuts" -> CalendarKeyboardGuide(::back,{push("settings")},::handleShortcut,{handleShortcut("quick")})
+                    "shortcuts" -> CalendarKeyboardGuide(::back,::showAccount,::handleShortcut,{handleShortcut("quick")})
                     "offline" -> CalendarOfflineScreen(workspace,data,store.storageBytes(),::integrityLabel,{push("data")},::back)
                     "data" -> CalendarDataScreen(workspace,data,store.storageBytes(),backupPoints,::back,
                         onExport=::exportData,onBackup=::doBackup,onRestore={replaceFromBackup(it)},
@@ -534,13 +583,17 @@ private fun CalendarScreen(
                         onBack=::back, onQuickAdd={ newDraft(day) }, allowDelivery=allowNotices)
                     "detail" -> {
                         val source = data.firstOrNull { it.id == detailId }
-                        val event = source?.let { s -> detailDate?.let { s.copy(day=LocalDate.parse(it)) } ?: s }
+                        val event = source?.let { s -> detailDate?.let {
+                            val occurrence=LocalDate.parse(it)
+                            if(effectiveEventDates(s,occurrence,occurrence).none())null
+                            else if(occurrence==s.day)s else s.copy(day=occurrence,occurrenceDay=occurrence,seriesStartDay=s.day)
+                        } ?: if(detailDate==null)s else null }
                         if (event == null || source == null) {
                             LaunchedEffect(ready) { if (ready) back() }
                         } else CalendarEventDetail(
                             event, workspace.bucket(event.bucketId).name, ::back, { edit(source) },
                             { requestExport(event.id) }, { newDraft(event.day, copy = source) },
-                            { removing = event.id }, { newDraft(event.day) }, { push("settings") },
+                            { removing = event.id }, { newDraft(event.day) }, ::showAccount,
                         )
                     }
                     "editor" -> {
@@ -562,7 +615,7 @@ private fun CalendarScreen(
                             onCancel = { back() },
                             onSave = { event ->
                                 persist(data.filterNot { it.id == event.id } + event) {
-                                    dayKey = event.day.toString()
+                                    dayKey = eventDeviceStartDay(event,displayZone).toString()
                                     if (saved != null) { detailId = event.id; detailDate=null; back() } else home()
                                 }
                             }, onTemplates = { selected,zone,rule ->
@@ -570,7 +623,7 @@ private fun CalendarScreen(
                                 templateZone = zone
                                 templateRepeat = encodeEditorRepeat(rule)
                                 push("templates")
-                            }, onSettings = { push("settings") }, onAlerts = { push("alerts") },
+                            }, onSettings = ::showAccount, onAlerts = { push("alerts") },
                         )
                     }
                 }
@@ -584,7 +637,7 @@ private fun CalendarScreen(
             if (quickOpen) CalendarQuickAddPanel(today, day, workspace, onCancel = { quickOpen = false },
                 onCreate = ::startQuickDraft, initialInput = newQuickInput())
             eventShortcut?.let { action ->
-                val options=remember(data,day){occurrencesBetween(data,day,day)}
+                val options=remember(data,day,displayZone){projectDeviceOccurrences(data,day,day,displayZone).distinctBy{it.sourceOccurrenceKey}}
                 TactileAlert(onDismissRequest={eventShortcut=null},title={Text("Choose an event")},
                     text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
                         if(options.isEmpty())Text("No events on the selected day.")
@@ -597,10 +650,9 @@ private fun CalendarScreen(
                                 if(source!=null) when(action){
                                     "edit" -> edit(source)
                                     "delete" -> {showDetail(displayed);removing=source.id}
-                                    "duplicate" -> newDraft(displayed.day,copy=source)
+                                    "duplicate" -> newDraft(displayed.occurrenceDay ?: displayed.day,copy=source)
                                     "all-day" -> {
-                                        edit(source)
-                                        quickSeedWire=Codec.encode(listOf(
+                                        if (edit(source)) quickSeedWire=Codec.encode(listOf(
                                             if(source.start==null)source.copy(start=540,end=540+workspace.defaultDuration)
                                             else source.copy(start=null,end=null,zoneId=null)
                                         ))

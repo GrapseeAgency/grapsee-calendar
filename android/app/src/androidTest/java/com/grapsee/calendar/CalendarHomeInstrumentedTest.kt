@@ -129,8 +129,11 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithTag("event-title").performTextInput("Instrumentation event")
                 compose.onNodeWithTag("event-save").performClick()
                 compose.waitUntil(10_000) { store.load().any { it.title == "Instrumentation event" && it.day == day } }
-                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithContentDescription("Account & Settings").performClick()
+                compose.onNodeWithTag("account-general").performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-settings").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Back", substring = false).performClick()
+                compose.onNodeWithTag("calendar-account-panel").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Back", substring = false).performClick()
                 compose.onNodeWithContentDescription("New event").performClick()
                 compose.onNodeWithTag("event-more-options").performScrollTo().performClick()
@@ -189,7 +192,8 @@ class CalendarHomeInstrumentedTest {
             MainActivity.storeProvider = { Store(it, filename) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity.set(it) }
-                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithContentDescription("Account & Settings").performClick()
+                compose.onNodeWithTag("account-general").performScrollTo().performClick()
                 compose.onNodeWithText("Export All Data (.ics)", substring = false).performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-data-format").performScrollTo().performClick()
                 compose.onNodeWithText("Calendar JSON (.json)", substring = false).performClick()
@@ -238,7 +242,8 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithText("Cancel",substring=false).performClick()
                 compose.onNodeWithTag("calendars-back").performClick()
                 check(store.workspace.load(CalendarWorkspace()).calendars == CalendarWorkspace().calendars)
-                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithContentDescription("Account & Settings").performClick()
+                compose.onNodeWithTag("account-general").performScrollTo().performClick()
                 compose.onNodeWithText("Location & Video Calls",substring=false).performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-links-settings").assertIsDisplayed()
                 compose.onNodeWithText("Done",substring=false).performClick()
@@ -258,7 +263,8 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithTag("event-title").assertTextContains("Sample review")
                 check(store.load().isEmpty())
                 compose.onNodeWithText("Cancel",substring=false).performClick()
-                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithContentDescription("Account & Settings").performClick()
+                compose.onNodeWithTag("account-general").performScrollTo().performClick()
                 compose.onNodeWithText("Export All Data (.ics)",substring=false).performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-data-management").assertIsDisplayed()
                 compose.onNodeWithTag("calendar-data-back").performClick()
@@ -286,7 +292,8 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithTag("month-tab").performClick()
                 compose.onNodeWithTag("calendar-view-menu").assertIsDisplayed()
                 compose.onNodeWithTag("calendar-menu-MONTH").performClick()
-                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithContentDescription("Account & Settings").performClick()
+                compose.onNodeWithTag("account-general").performScrollTo().performClick()
                 compose.onNodeWithText("Show Week Numbers",substring=false).performScrollTo().performClick()
                 compose.waitUntil(10_000){store.workspace.load(CalendarWorkspace()).showWeekNumbers}
                 compose.onNodeWithText("Device Notifications",substring=false).performScrollTo().performClick()

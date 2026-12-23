@@ -22,11 +22,11 @@ New calendars start empty; the app never seeds your calendar with sample commitm
 | iPhone / iOS 16+ | [SwiftUI app](ios/CalendarApp/CalendarApp.swift) | Xcode with an iOS 16+ SDK and simulator |
 | Swift model only | [Foundation package](ios/Package.swift) | Swift 5.9+; does not build SwiftUI |
 
-Read [build instructions](docs/BUILD.md), [test evidence and device checklist](docs/REVIEW.md), [data and privacy](docs/PRIVACY.md), and [architecture](docs/ARCHITECTURE.md). There are no API keys, accounts, paid services, or backend setup steps.
+Read [build instructions](docs/BUILD.md), [test evidence and device checklist](docs/REVIEW.md), [data and privacy](docs/PRIVACY.md), and [architecture](docs/ARCHITECTURE.md). There are no API keys, accounts, paid services, or backend setup steps for a guest build. Optional Android account work is disabled by default; see [the identity boundary and activation prerequisites](docs/IDENTITY.md).
 
 ## What is connected?
 
-Calendar is a Grapsee product project alongside the separate Phone and Contacts projects. Today, **nothing is shared automatically**. Calendar does not read your device calendar or contacts, connect to GrapMail, place calls, send invitations, or upload events.
+Calendar is a Grapsee product project alongside the separate Phone and Contacts projects. Today, **nothing is shared automatically**. Calendar does not read your device calendar or contacts, place calls, send invitations, or upload events. When separately configured and verified, explicit opt-in Android linking uses only your Grapsee identity. It does not connect Calendar to your mailbox or sync events.
 
 ## What does an event's time mean?
 

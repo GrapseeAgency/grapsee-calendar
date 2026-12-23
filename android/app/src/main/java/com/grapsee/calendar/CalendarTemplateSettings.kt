@@ -1,5 +1,9 @@
 package com.grapsee.calendar
 
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -104,14 +108,14 @@ private data class SettingsModalChoice(
         }
     }
 }
-@Composable private fun LibraryHeader(title:String, colors:LibraryColors,onBack:()->Unit,action:String?=null,onAction:()->Unit={},onSettings:(()->Unit)?=null) {
+@Composable private fun LibraryHeader(title:String, colors:LibraryColors,onBack:()->Unit,action:String?=null,onAction:()->Unit={},onSettings:(()->Unit)?=null,profileDescription:String="Account & Settings",showProfile:Boolean=true) {
     Row(Modifier.fillMaxWidth().background(colors.toolbar).heightIn(min=46.5.dp).padding(start=8.dp,end=10.5.dp),verticalAlignment=Alignment.CenterVertically){
         Box(Modifier.size(width=33.dp,height=44.dp).clickable(onClick=onBack).semantics{ contentDescription="Back" },contentAlignment=Alignment.Center){LibraryGlyph("back",colors.secondary)}
         Text(title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=17.sp,lineHeight=21.sp,color=colors.ink,letterSpacing=(-.3).sp,maxLines=2,overflow=TextOverflow.Ellipsis)
         if(action!=null){ Row(Modifier.clickable(onClick=onAction).padding(horizontal=6.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
             LibraryGlyph("plus",colors.blue,Modifier.size(14.dp)); Spacer(Modifier.width(6.dp));Text(action,fontSize=12.sp,color=colors.blue)
         }}
-        Box(Modifier.size(30.dp).then(if(onSettings!=null)Modifier.clickable(onClick=onSettings).semantics{contentDescription="Settings"} else Modifier),contentAlignment=Alignment.Center){
+        if(showProfile)Box(Modifier.size(30.dp).then(if(onSettings!=null)Modifier.clickable(onClick=onSettings).semantics{contentDescription=profileDescription} else Modifier),contentAlignment=Alignment.Center){
             Box(Modifier.size(24.dp).background(colors.chip,CircleShape),contentAlignment=Alignment.Center){LibraryGlyph("profile",colors.blue,Modifier.size(17.dp))}
         }
     }
@@ -295,61 +299,73 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
 
 }
 @Composable
-internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit,onLinks:()->Unit,onShortcuts:()->Unit,onData:()->Unit,onOffline:()->Unit){
+internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit,onLinks:()->Unit,onShortcuts:()->Unit,onData:()->Unit,onOffline:()->Unit,appearanceOnly:Boolean=false){
     val c=libraryColors()
     var choose by remember { mutableStateOf("") }
+    val context=LocalContext.current
+    val openAccount=LocalCalendarAccountNavigation.current
+    var status by remember { mutableStateOf("") }
     val current=state.calendars.firstOrNull{it.id==state.defaultCalendarId}
     val localZone=remember { ZonedDateTime.now().format(DateTimeFormatter.ofPattern("z, O",Locale.getDefault())) }
     val capacity=if(storageBytes>=1048576)String.format(Locale.US,"%.1f MB",storageBytes/1048576.0) else String.format(Locale.US,"%.1f KB",storageBytes/1024.0)
-    val version=remember { "0.1.0" }
+    val version=remember(context) { runCatching{context.packageManager.getPackageInfo(context.packageName,0).versionName}.getOrNull() }
+    val versionLabel=version?.let{"v$it"} ?: "Version unavailable"
+    val typographyLabel=when(state.eventTypography){"compact"->"Compact";"large"->"Large";else->"Standard"}
+    val gridLabel=if(state.monthGridStyle=="labels")"Event labels" else "Minimal dots"
+    val paletteLabel=when(state.colorPalette){"earth"->"Earth tones";"monochrome"->"Monochrome";else->"Cobalt & Soft Tones"}
+    val recentCount=state.links.recentVenues.size
     BackHandler(onBack=onBack)
     Column(Modifier.fillMaxSize().background(c.toolbar).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-settings")){
         LibraryTopOffset()
-        LibraryHeader("Settings",c,onBack)
+        LibraryHeader(if(appearanceOnly)"Appearance" else "Settings",c,onBack,onSettings=openAccount,profileDescription="Account & Settings",showProfile=!appearanceOnly)
         Box(Modifier.weight(1f).background(c.bg)){
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=14.dp).padding(top=14.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
                 SettingsGroup("GENERAL",c){
                     SettingsItem("Start Week On",if(state.startOnSunday)"Sunday" else "Monday",c,action={choose="week"})
+                    if(!appearanceOnly){
                     SettingsItem("Time Format",if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)",c,action={choose="time"})
                     SettingsItem("Default Event Duration",if(state.defaultDuration==60)"1 hour" else lengthLabel(0,state.defaultDuration),c,action={choose="duration"})
-                    SettingsItem("Time Zone Lock","Device local ($localZone)",c,null)
+                    SettingsItem("Time Zone Lock","Device local ($localZone)",c,action={choose="zone"})
+                    }
                     SettingsItem("Show Week Numbers",if(state.showWeekNumbers)"On" else "Off",c,
                         checked=state.showWeekNumbers,onToggle={onChange(state.copy(showWeekNumbers=it))},last=true)
                 }
                 SettingsGroup("APPEARANCE",c){
                     SettingsItem("Theme",when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"},c,action={choose="theme"})
-                    SettingsItem("Event Typography Size","Device text size",c,null)
-                    SettingsItem("Month Grid Style","Minimal dots",c,null)
-                    SettingsItem("Color Palette","Cobalt & Soft Tones",c,null,last=true)
+                    SettingsItem("Event Typography Size",typographyLabel,c,action={choose="typography"})
+                    SettingsItem("Month Grid Style",gridLabel,c,action={choose="grid"})
+                    SettingsItem("Color Palette",paletteLabel,c,action={choose="palette"},last=true)
                 }
+                if(!appearanceOnly){
                 SettingsGroup("DEFAULTS & NOTIFICATIONS",c){
                     SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"},marker=current?.category?.let(::templateColor))
                     SettingsItem("Default Alert Time",state.notice.firstLead?.let { "$it min before" } ?: "None",c,onAlerts)
                     SettingsItem("Second Alert",state.notice.secondLead?.let {"$it min before"} ?: "None",c,onAlerts)
-                    SettingsItem("Device Notifications",if(state.notice.localEnabled)"Local alerts on" else "Off",c,onAlerts,last=true,badge=true)
+                    SettingsItem("Device Notifications",if(state.notice.localEnabled)"Enabled (device permission applies)" else "Off",c,onAlerts,last=true,badge=true)
                 }
                 SettingsGroup("MORE TOOLS",c){
                     SettingsItem("Location & Video Calls","Preferences",c,onLinks)
                     SettingsItem("Keyboard & Power Shortcuts","Cheat sheet",c,onShortcuts,last=true)
                 }
                 SettingsGroup("LOCAL DATA & PRIVACY",c){
-                    SettingsItem("Local Storage","On device ($capacity)",c,null)
+                    SettingsItem("Local Storage","On device ($capacity)",c,onData)
                     SettingsItem("Export All Data (.ics)","$eventCount events",c,onExportAll)
                     SettingsItem("Backup & Restore",if(state.autoBackup)"Automatic local" else "Manual local",c,onData)
-                    SettingsItem("Clear Local Cache","Not needed",c,null)
+                    SettingsItem("Clear Local Cache",if(recentCount>0)"$recentCount recent venues" else "No recent venues",c,action={choose="cache"})
                     SettingsItem("Local-First & Offline Status","On device",c,onOffline,last=true)
                 }
                 SettingsGroup("ABOUT",c){
-                    SettingsItem("Grapsee Calendar","v$version",c,null)
-                    SettingsItem("Local-First Architecture","On device",c,null,last=true)
+                    SettingsItem("Grapsee Calendar",versionLabel,c,action={choose="about"})
+                    SettingsItem("Local-First Architecture","On device",c,onOffline,last=true)
                 }
                 Spacer(Modifier.height(50.dp))
+                }
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)){LibraryFab("New event",onQuickAdd)}
+            if(!appearanceOnly)Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)){LibraryFab("New event",onQuickAdd)}
         }
-        LibraryFooter("Quick add event...",c,onQuickAdd)
+        if(!appearanceOnly)LibraryFooter("Quick add event...",c,onQuickAdd)
     }
-    if(choose.isNotEmpty()) {
+    if(choose in setOf("week","time","duration","theme","calendar","typography","grid","palette")) {
         val options:List<SettingsModalChoice> = when(choose){
             "week"->listOf(
                 SettingsModalChoice("Sunday",TactileGlyph.DayStart,state.startOnSunday,{onChange(state.copy(startOnSunday=true))}),
@@ -368,14 +384,28 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                 SettingsModalChoice("Light (Cream)",TactileGlyph.Day,state.theme=="light",{onChange(state.copy(theme="light"))}),
                 SettingsModalChoice("Dark",TactileGlyph.Clock,state.theme=="dark",{onChange(state.copy(theme="dark"))}),
             )
+            "typography"->listOf(
+                SettingsModalChoice("Compact",TactileGlyph.File,state.eventTypography=="compact",{onChange(state.copy(eventTypography="compact"))},tag="event-typography-compact",subtitle="Smaller event text"),
+                SettingsModalChoice("Standard",TactileGlyph.File,state.eventTypography=="standard",{onChange(state.copy(eventTypography="standard"))},tag="event-typography-standard",subtitle="Current calendar sizing"),
+                SettingsModalChoice("Large",TactileGlyph.File,state.eventTypography=="large",{onChange(state.copy(eventTypography="large"))},tag="event-typography-large",subtitle="Larger event text"),
+            )
+            "grid"->listOf(
+                SettingsModalChoice("Minimal dots",TactileGlyph.Month,state.monthGridStyle=="dots",{onChange(state.copy(monthGridStyle="dots"))},tag="month-grid-dots",subtitle="Colored dots mark event days"),
+                SettingsModalChoice("Event labels",TactileGlyph.Agenda,state.monthGridStyle=="labels",{onChange(state.copy(monthGridStyle="labels"))},tag="month-grid-labels",subtitle="Show event information in date cells"),
+            )
+            "palette"->listOf(
+                SettingsModalChoice("Cobalt & Soft Tones",TactileGlyph.Layers,state.colorPalette=="classic",{onChange(state.copy(colorPalette="classic"))},tag="color-palette-classic",subtitle="Original event category colors"),
+                SettingsModalChoice("Earth tones",TactileGlyph.Leaf,state.colorPalette=="earth",{onChange(state.copy(colorPalette="earth"))},tag="color-palette-earth",subtitle="Warm natural event colors"),
+                SettingsModalChoice("Monochrome",TactileGlyph.Theme,state.colorPalette=="monochrome",{onChange(state.copy(colorPalette="monochrome"))},tag="color-palette-monochrome",subtitle="Neutral event colors"),
+            )
             "calendar"->state.calendars.map{b->
                 SettingsModalChoice(b.name,TactileGlyph.Calendar,state.defaultCalendarId==b.id,{onChange(state.copy(defaultCalendarId=b.id))},subtitle=b.category.label)
             }
             else->emptyList()
         }
         TactileModal(onDismissRequest={choose=""}){
-            TactileHeader(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";else->"Default Calendar"},
-                subtitle=if(choose=="duration")"Choose the length of a new timed event." else null)
+            TactileHeader(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";"typography"->"Event Typography Size";"grid"->"Month Grid Style";"palette"->"Color Palette";else->"Default Calendar"},
+                subtitle=when(choose){"duration"->"Choose the length of a new timed event.";"typography"->"Adjust event text. Device text scaling still applies.";"grid"->"Choose how the main month calendar displays events.";"palette"->"Adjust event category colors in calendar views." ;else->null})
             // The height available inside the current safe viewport is shared
             // with the header and footer. Do not cap long choices to 320dp.
             Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -390,6 +420,30 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
             TactileFooter(dismiss={TactileAction("Cancel",{choose=""})})
         }
     }
+    if(choose=="zone")TactileModal(onDismissRequest={choose=""}){
+        TactileHeader("Time Zone Lock","Device local ($localZone)")
+        Text("Floating timed events use the device time zone. Choose a time zone in an individual timed event to lock its instant. Changing Android date and time settings is not a change to saved event fields.",color=TactileMuted,fontSize=13.sp,lineHeight=18.sp)
+        TactileOption("Android date & time settings","Open system settings",glyph=TactileGlyph.Globe,onClick={
+            choose=""
+            runCatching{context.startActivity(Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+                .onFailure{status="Android date and time settings could not be opened."}
+        })
+        TactileFooter(dismiss={TactileAction("Close",{choose=""})})
+    }
+    if(choose=="cache")TactileAlert(onDismissRequest={choose=""},title={Text("Clear Local Cache")},
+        text={Text(if(recentCount==0)"There is no recent venue history to clear. Saved event locations, events, templates, backups and preferences are not deleted."
+            else "Clear this device’s $recentCount recent venue suggestions? Saved event locations, events, templates and backups will not be deleted. Locations from saved events remain available as suggestions.")},
+        confirmButton={if(recentCount>0)TactileAction("Clear recent venues",{onChange(state.copy(links=state.links.copy(recentVenues=emptyList())));choose=""},dangerous=true)
+            else TactileAction("Done",{choose=""},primary=true)},
+        dismissButton=if(recentCount>0){{TactileAction("Cancel",{choose=""})}} else null)
+    if(choose=="about")TactileModal(onDismissRequest={choose=""}){
+        TactileHeader("Grapsee Calendar",versionLabel,"Local-First")
+        Text("A native calendar for planning and organizing events. Calendar stores events and preferences on this device. It does not connect to a Grapsee cloud or external accounts.",color=TactileMuted,fontSize=13.sp,lineHeight=18.sp)
+        TactileOption("Local-First & Offline Status","Inspect device storage and local data verification",glyph=TactileGlyph.Offline,onClick={choose="";onOffline()})
+        TactileFooter(dismiss={TactileAction("Close",{choose=""})})
+    }
+    if(status.isNotEmpty())TactileAlert(onDismissRequest={status=""},title={Text("Calendar settings")},text={Text(status)},confirmButton={TactileAction("OK",{status=""},primary=true)})
+
 }
 @Composable private fun SettingsGroup(title:String,c:LibraryColors,content:@Composable ColumnScope.()->Unit){
     Column{

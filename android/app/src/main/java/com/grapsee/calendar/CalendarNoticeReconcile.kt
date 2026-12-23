@@ -13,9 +13,18 @@ internal data class NoticeRecord(
     val snoozed: Boolean = false,
     val delivered: Boolean = false,
     val manualTravel: Boolean = false,
+    /** Zone used for a floating/all-day original, not a restriction on a user's accepted snooze. */
+    val originalZone: ZoneId? = null,
 )
 internal data class OriginalNotice(val at: Instant, val manualTravel: Boolean = false)
-internal data class NoticeCandidate(val event: Entry, val record: NoticeRecord)
+internal data class NoticeCandidate(
+    val event: Entry,
+    val record: NoticeRecord,
+    /** Replacing the matching original in the new zone must not schedule a second alert. */
+    val currentOriginal: NoticeIdentity = record.identity,
+)
+internal fun NoticeRecord.usesCurrentClock(zone: ZoneId): Boolean =
+    snoozed || originalZone == null || originalZone == zone
 internal const val NOTICE_CAPACITY = 120
 internal const val NOTICE_LATE_SECONDS = 3600L
 
@@ -54,13 +63,19 @@ internal fun restoreNoticeSnoozes(
             if (event.bucketId in prefs.mutedCalendarIds) return@mapNotNull null
             val day = record.identity.day
             if (effectiveEventDates(event, day, day).none()) return@mapNotNull null
-            val original = originalNotices(event, day, prefs, localZone)
-                .firstOrNull { it.at == record.identity.originalAt } ?: return@mapNotNull null
+            // Revalidate against the original wall-time basis, then identify the same configured
+            // lead in the current zone. The snooze itself is an elapsed-time promise, never
+            // moved to a new wall-clock time. An edited/deleted/muted original still drops it.
+            val previous = originalNotices(event, day, prefs, record.originalZone ?: localZone)
+            val index = previous.indexOfFirst { it.at == record.identity.originalAt }
+            val currentOriginal = originalNotices(event, day, prefs, localZone).getOrNull(index)
+                ?: return@mapNotNull null
             // An existing snooze is not an exemption from newly enabled quiet hours.
             val effectiveDelivery = maxOf(now, record.due)
             if (quietAt(noticeMinute(record.due, localZone), prefs.quietStart, prefs.quietEnd) ||
                 quietAt(noticeMinute(effectiveDelivery, localZone), prefs.quietStart, prefs.quietEnd)) return@mapNotNull null
-            NoticeCandidate(event, record.copy(manualTravel = original.manualTravel))
+            NoticeCandidate(event, record.copy(manualTravel = currentOriginal.manualTravel),
+                NoticeIdentity(event.id, day, currentOriginal.at))
         }
-        .sortedBy { it.record.due }.distinctBy { it.record.identity }.take(NOTICE_CAPACITY).toList()
+        .sortedBy { it.record.due }.distinctBy { it.currentOriginal }.take(NOTICE_CAPACITY).toList()
 }

@@ -75,12 +75,12 @@ private fun eventDuration(minutes: Int): String = listOfNotNull(
     if (minutes >= 60) "${minutes / 60}h" else null,
     if (minutes % 60 > 0 || minutes < 60) "${minutes % 60}m" else null,
 ).joinToString(" ")
-private fun eventStripe(category: EventCategory): Color = when (category) {
+@Composable private fun eventStripe(category: EventCategory): Color = calendarCategoryAccent(category,when (category) {
     EventCategory.WORK -> Color(0xff3569d7)
     EventCategory.PERSONAL -> Color(0xff32966a)
     EventCategory.FOCUS -> Color(0xff864fca)
     EventCategory.GENERAL -> Color(0xff797b74)
-}
+})
 private fun zoneFor(event: Entry): String {
     val zone = event.zoneId?.let(ZoneId::of) ?: ZoneId.systemDefault()
     val minute = event.start ?: 12 * 60
@@ -105,10 +105,10 @@ private fun eventRepeatLabel(rule: CalendarRepeat?,day: LocalDate): String {
         else ""
     return if(days.isBlank()) name else "$name • $days"
 }
-private fun noticeSummary(prefs: NoticePreferences,event: Entry): String = when {
+private fun noticeSummary(prefs: NoticePreferences,event: Entry,clock24:Boolean): String = when {
     !prefs.localEnabled -> "Local alerts off"
     event.bucketId in prefs.mutedCalendarIds -> "Muted for this calendar"
-    event.start==null -> "On the event day at " + eventHours(prefs.allDayMinute)
+    event.start==null -> "On the event day at " + calendarTime(prefs.allDayMinute,clock24)
     else -> listOfNotNull(prefs.firstLead,prefs.secondLead).distinct().joinToString(" • ") {
         if(it==0) "At event time" else "${it}m before"
     }.ifEmpty { "No default alerts" }
@@ -195,9 +195,10 @@ private fun PaperCard(paper: EventPaper, modifier: Modifier = Modifier, content:
 
 @Composable
 private fun PaperText(text: String, paper: EventPaper, strong: Boolean = false, muted: Boolean = false,
-    modifier: Modifier = Modifier, size: Int = 12, maxLines: Int = Int.MAX_VALUE) {
-    Text(text, modifier, color = if (muted) paper.muted else paper.ink, fontSize = size.sp,
-        lineHeight = (size + 4).sp, letterSpacing = 0.sp, maxLines = maxLines,
+    modifier: Modifier = Modifier, size: Int = 12, maxLines: Int = Int.MAX_VALUE, scaled:Boolean=true) {
+    Text(text, modifier, color = if (muted) paper.muted else paper.ink,
+        fontSize = if(scaled)calendarEventSp(size) else size.sp,
+        lineHeight = if(scaled)calendarEventSp(size + 4) else (size+4).sp, letterSpacing = 0.sp, maxLines = maxLines,
         overflow = if (maxLines == 1) TextOverflow.Ellipsis else TextOverflow.Clip,
         fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal)
 }
@@ -256,22 +257,22 @@ private fun CalendarPill(label: String, color: Color, fill: Color, dot: Color? =
         .padding(horizontal = 7.dp, vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         if (dot != null) Spacer(Modifier.size(6.dp).background(dot, CircleShape))
-        Text(label, color = color, fontSize = 10.5.sp, lineHeight = 15.sp, letterSpacing = 0.sp,
+        Text(label, color = color, fontSize = calendarEventSp(10.5), lineHeight = calendarEventSp(15), letterSpacing = 0.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-private fun stripeName(category: EventCategory) = when (category) {
+@Composable private fun stripeName(category: EventCategory) = calendarCategoryName(category,when (category) {
     EventCategory.WORK -> "Cobalt Blue"
     EventCategory.PERSONAL -> "Leaf Green"
     EventCategory.FOCUS -> "Iris Purple"
     EventCategory.GENERAL -> "Stone Gray"
-}
+})
 
 @Composable
 private fun EventSettings(paper: EventPaper, onSettings: () -> Unit) {
     Box(Modifier.size(35.dp, 46.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings)
-        .semantics { contentDescription = "Settings" }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = "Account & Settings" }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(24.dp).background(paper.profile, CircleShape), contentAlignment = Alignment.Center) {
             EventIcon(EventMark.PROFILE, paper.muted)
         }
@@ -285,6 +286,7 @@ internal fun CalendarEventDetail(
 ) {
     val paper = if (calendarDarkTheme()) eventDark else eventLight
     val context = LocalContext.current
+    val clock24=LocalCalendarWorkspace.current.clock24
     var linkError by rememberSaveable(event.id) { mutableStateOf(false) }
     var mapError by rememberSaveable(event.id) { mutableStateOf(false) }
     BackHandler(onBack = onBack)
@@ -294,7 +296,7 @@ internal fun CalendarEventDetail(
             PaperAction("", Modifier.sizeIn(minHeight = 39.dp).semantics { contentDescription = "Back" },
                 paper.muted, Color.Transparent, onBack, icon = EventMark.BACK)
             PaperText("Event Detail", paper, strong = true, modifier = Modifier.weight(1f).semantics { heading() },
-                size = 17, maxLines = if (LocalDensity.current.fontScale < 1.3f) 1 else Int.MAX_VALUE)
+                size = 17, maxLines = if (LocalDensity.current.fontScale < 1.3f) 1 else Int.MAX_VALUE,scaled=false)
             PaperAction("Edit", Modifier.testTag("event-edit"), paper.ink, Color.Transparent, onEdit, icon = EventMark.EDIT)
             PaperAction("Export", Modifier.testTag("event-export"), paper.ink, Color.Transparent, onExport, icon = EventMark.EXPORT)
             EventSettings(paper, onSettings)
@@ -303,7 +305,7 @@ internal fun CalendarEventDetail(
         val gap = if (compact) 8.dp else 10.5.dp
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(paper.well)) {
             val veryShort = maxHeight < 110.dp
-            val singleLineTitle = maxWidth >= 375.dp && LocalDensity.current.fontScale <= 1.25f
+            val singleLineTitle = maxWidth >= 375.dp && LocalDensity.current.fontScale*calendarEventScale() <= 1.25f && calendarEventScale()<=1f
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(start = eventInset, end = eventInset, top = if (compact) 8.dp else 14.5.dp, bottom = 8.dp),
@@ -317,17 +319,29 @@ internal fun CalendarEventDetail(
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         PaperText(event.title, paper, strong = true, size = 18,
                             maxLines = if (singleLineTitle) 1 else Int.MAX_VALUE)
-                        CalendarPill(calendar, paper.blue, paper.blueTint, eventStripe(event.category))
+                        val tones=calendarAlternativeTones(event.category)
+                        CalendarPill(calendar, tones?.label?:paper.blue, tones?.pill?:paper.blueTint, eventStripe(event.category))
                     }
                 }
                 PaperSection(paper, EventMark.CALENDAR, if (compact) 0.dp else 93.dp) {
                     PaperText(event.day.format(fullEventDate), paper, strong = true, size = 13)
                     if (event.start != null && event.end != null) {
-                        PaperText(eventHours(event.start) + " – " + eventHours(event.end), paper, strong = true, size = 17)
+                        PaperText(calendarTime(event.start,clock24) + " – " + calendarTime(event.end,clock24), paper, strong = true, size = 17)
                         PaperText("(${eventDuration(event.end - event.start)})", paper, muted = true)
                     } else PaperText("All day", paper, strong = true, size = 17)
                     PaperText((if(event.zoneId==null) "Local time" else "Locked zone") + " • ${zoneFor(event)}",
                         paper, muted = true, size = 11)
+                    val displayZone=LocalCalendarDisplayZone.current
+                    if(event.zoneId!=null && event.zoneId!=displayZone.id){
+                        lockedEventInterval(event,event.day)?.let{(begin,end)->
+                            val deviceStart=begin.atZone(displayZone);val deviceEnd=end.atZone(displayZone)
+                            val startMinute=deviceStart.hour*60+deviceStart.minute
+                            val endMinute=deviceEnd.hour*60+deviceEnd.minute
+                            val from=deviceStart.toLocalDate().format(fullEventDate)+" "+calendarTime(startMinute,clock24)
+                            val to=(if(deviceEnd.toLocalDate()!=deviceStart.toLocalDate())deviceEnd.toLocalDate().format(fullEventDate)+" " else "")+calendarTime(endMinute,clock24)
+                            PaperText("Device time • $from – $to",paper,muted=true,size=11)
+                        }
+                    }
                 }
                 if (event.location.isNotBlank() || event.url.isNotBlank()) PaperSection(paper, EventMark.PIN, if (compact) 0.dp else 71.dp) {
                     val mapPrefs=LocalCalendarWorkspace.current.links
@@ -349,8 +363,8 @@ internal fun CalendarEventDetail(
                                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
                             } catch (_: ActivityNotFoundException) { linkError = true }
                               catch (_: SecurityException) { linkError = true }
-                        } else Modifier), color = if (openable) paper.blue else paper.muted, fontSize = 11.sp,
-                            lineHeight = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        } else Modifier), color = if (openable) paper.blue else paper.muted, fontSize = calendarEventSp(11),
+                            lineHeight = calendarEventSp(15), maxLines = 3, overflow = TextOverflow.Ellipsis)
                         if (linkError) PaperText("No browser could open this link.", paper, muted = true, size = 11)
                     }
                 }
@@ -366,14 +380,15 @@ internal fun CalendarEventDetail(
                 }
                 PaperSection(paper, EventMark.BELL, if (compact) 0.dp else 90.dp) {
                     PaperText("Alerts", paper, strong = true, size = 13)
-                    PaperText(noticeSummary(LocalCalendarWorkspace.current.notice,event), paper)
+                    PaperText(noticeSummary(LocalCalendarWorkspace.current.notice,event,clock24), paper)
                     if (!compact) PaperText("Uses the calendar’s local alert settings.", paper, muted = true, size = 11)
                 }
                 PaperSection(paper, EventMark.CALENDAR, 59.dp) {
                     PaperText("Calendar: $calendar", paper, strong = true, size = 13)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CalendarPill("Color: ${stripeName(event.category)}", paper.blue, paper.blueTint)
+                        val tones=calendarAlternativeTones(event.category)
+                        CalendarPill("Color: ${stripeName(event.category)}",tones?.label?:paper.blue,tones?.pill?:paper.blueTint)
                         CalendarPill("Stored locally", paper.muted, paper.chip)
                     }
                 }
@@ -415,7 +430,7 @@ private fun EventFooter(label: String, paper: EventPaper, enabled: Boolean, tag:
                 EventIcon(icon, paper.muted)
                 Spacer(Modifier.width(7.dp))
             }
-            PaperText(label, paper, strong = icon == null, muted = icon != null)
+            PaperText(label, paper, strong = icon == null, muted = icon != null,scaled=false)
         }
     }
 }
@@ -425,7 +440,7 @@ private fun FormInput(value: String, change: (String) -> Unit, hint: String, tag
     paper: EventPaper, enabled: Boolean, title: Boolean = false, lines: Int = 1,
     keyboard: KeyboardType = KeyboardType.Text) {
     val style = TextStyle(
-        color = paper.ink, fontSize = if (title) 18.sp else 12.sp, lineHeight = if (title) 23.sp else 16.sp,
+        color = paper.ink, fontSize = calendarEventSp(if(title)18 else 12), lineHeight = calendarEventSp(if(title)23 else 16),
         fontWeight = if (title) FontWeight.SemiBold else FontWeight.Normal, letterSpacing = 0.sp,
     )
     BasicTextField(value, change, enabled = enabled, singleLine = lines == 1, minLines = lines,
@@ -455,7 +470,7 @@ internal fun CalendarEventForm(
     var dateText by rememberSaveable(seed.id, seed.day) { mutableStateOf(seed.day.toString()) }
     var allDay by rememberSaveable(seed.id, seed.start) { mutableStateOf(seed.start == null) }
     var start by rememberSaveable(seed.id, seed.start) { mutableIntStateOf(seed.start ?: 540) }
-    var end by rememberSaveable(seed.id, seed.end) { mutableIntStateOf(seed.end ?: 600) }
+    var end by rememberSaveable(seed.id, seed.end) { mutableIntStateOf(seed.end ?: ((seed.start ?: 540)+prefs.defaultDuration).coerceAtMost(1439)) }
     var location by rememberSaveable(seed.id, seed.location) { mutableStateOf(seed.location) }
     var url by rememberSaveable(seed.id, seed.url) { mutableStateOf(seed.url) }
     var notes by rememberSaveable(seed.id, seed.notes) { mutableStateOf(seed.notes) }
@@ -467,8 +482,11 @@ internal fun CalendarEventForm(
     var repeatText by rememberSaveable(seed.id,seed.repeat) { mutableStateOf(encodeEditorRepeat(seed.repeat)) }
     var sheet by rememberSaveable(seed.id) { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<Entry?>(null) }
-    var conflict by remember { mutableStateOf(false) }
+    var conflict by remember { mutableStateOf<CalendarConflictPreview?>(null) }
     val repeatRule = remember(repeatText) { decodeEditorRepeat(repeatText) }
+    val canPreviewRepeats = remember(scheduled, seed.id, repeatRule) {
+        repeatRule != null && calendarCanPreviewRepeats(scheduled, seed.id, repeatRule)
+    }
     val day = LocalDate.parse(dateText)
     val chosenCalendar = calendars.firstOrNull { it.id == calendarId }
         ?: calendars.firstOrNull { it.category == category }
@@ -481,8 +499,8 @@ internal fun CalendarEventForm(
                 location = location.trim(), url = url.trim(), calendarId = calendarId,
                 zoneId=if(allDay)null else zone, repeat=repeatRule).validate()
         }.onSuccess { draft ->
-            conflict = prefs.notice.conflictWarning && calendarConflicts(draft,scheduled).isNotEmpty()
-            if(conflict || event?.repeat!=null) pending=draft else onSave(draft)
+            conflict = if (prefs.notice.conflictWarning) calendarConflictPreview(draft, scheduled) else null
+            if(conflict != null || event?.repeat!=null) pending=draft else onSave(draft)
         }.onFailure { issue = it.message ?: "Check the event details." }
     }
     BackHandler(enabled = !busy && sheet==null && pending==null, onBack = onCancel)
@@ -507,7 +525,7 @@ internal fun CalendarEventForm(
                     click = onCancel, enabled = !busy)
             }
             PaperText(if (event == null) "New Event" else "Edit Event", paper, strong = true,
-                modifier = Modifier.semantics { heading() }, size = 17)
+                modifier = Modifier.semantics { heading() }, size = 17,scaled=false)
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically) {
                 PaperAction("Save", Modifier.testTag("event-save-top"), paper.blue, paper.blueTint,
@@ -531,8 +549,9 @@ internal fun CalendarEventForm(
                             else calendars.map { Triple(it.id, it.name, it.category) }
                         shown.forEach { (id, name, type) ->
                             val selected = if (id == null) type == category else chosenCalendar?.id == id
-                            CalendarPill(name, if (selected) paper.blue else paper.ink,
-                                if (selected) paper.blueTint else paper.chip,
+                            val tones=calendarAlternativeTones(type)
+                            CalendarPill(name, if (selected) tones?.label?:paper.blue else paper.ink,
+                                if (selected) tones?.pill?:paper.blueTint else paper.chip,
                                 if (selected) eventStripe(type) else null,
                                 onSelect = { calendarId = id; category = type; issue = null }, enabled = !busy)
                         }
@@ -598,6 +617,11 @@ internal fun CalendarEventForm(
                     Column(Modifier.weight(1f)) {
                         PaperText("Repeat", paper, strong = true, size = 13)
                         PaperText(eventRepeatLabel(repeatRule,day), paper, muted = true)
+                        if (repeatRule != null && prefs.notice.conflictWarning) {
+                            PaperText(if (canPreviewRepeats)
+                                "Conflict preview: first occurrence and up to 90 days from today or the series start, whichever is later. Not a whole-series check."
+                            else "Conflict preview: first occurrence only for large schedules.", paper, muted = true, size = 11)
+                        }
                     }
                     EventIcon(EventMark.FORWARD,paper.muted)
                 }
@@ -609,7 +633,7 @@ internal fun CalendarEventForm(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         PaperText("Alerts", paper, strong = true, size = 13)
                         PaperText(noticeSummary(prefs.notice, seed.copy(start = if (allDay) null else start,
-                            category = category, calendarId = calendarId)), paper, muted = true)
+                            category = category, calendarId = calendarId),prefs.clock24), paper, muted = true)
                         PaperText("Alert settings", paper, strong = true, size = 11)
                     }
                     EventIcon(EventMark.FORWARD, paper.muted)
@@ -646,20 +670,21 @@ internal fun CalendarEventForm(
         EventFooter(if (busy) "Saving…" else "Save Event", paper, !busy, "event-save", click = ::save)
     }
     pending?.let { draft ->
-        if(conflict) {
+        val preview = conflict
+        if(preview != null) {
             fun finishResolution(next:Entry) {
-                conflict=false
+                conflict=null
                 if(event?.repeat!=null)pending=next else {pending=null;onSave(next)}
             }
-            CalendarConflictScreen(draft,scheduled,onClose={pending=null},onSettings=onSettings,
+            CalendarConflictScreen(preview,scheduled,onClose={pending=null;conflict=null},onSettings=onSettings,
                 onMove={ at ->
                     val duration=(draft.end?:0)-(draft.start?:0)
                     runCatching { draft.copy(start=at,end=at+duration).validate() }.onSuccess{ moved ->
-                        if(calendarConflicts(moved,scheduled).isEmpty())finishResolution(moved)
-                        else {pending=null;issue="That time now overlaps. Choose another time."}
-                    }.onFailure{pending=null;issue=it.message?:"Choose another time."}
+                        if(calendarConflictPreview(moved,scheduled)==null)finishResolution(moved)
+                        else {pending=null;conflict=null;issue="That time now overlaps. Choose another time."}
+                    }.onFailure{pending=null;conflict=null;issue=it.message?:"Choose another time."}
                 },
-                onFind={pending=null;sheet="starts"},
+                onFind={pending=null;conflict=null;sheet="starts"},
                 onKeep={finishResolution(draft)})
         } else {
             TactileModal(onDismissRequest = { pending = null },
@@ -715,13 +740,13 @@ private fun EventTimeChip(
 @Composable
 private fun TimeFormRow(label: String, day: LocalDate, time: Int?, tag: String, paper: EventPaper,
     enabled: Boolean, dateTag: String, chooseDate: () -> Unit, chooseTime: () -> Unit) {
-    val fontScale = LocalDensity.current.fontScale
+    val fontScale = LocalDensity.current.fontScale * calendarEventScale()
     val format24 = LocalCalendarWorkspace.current.clock24
     val timeLabel = time?.let {
         if (format24) eventHours(it) else LocalTime.of(it / 60, it % 60).format(compactWhen)
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stacked = fontScale > 1.28f
+        val stacked = fontScale > 1.28f || calendarEventScale()>1f
         val narrow = maxWidth < 315.dp
         val dateLabel = day.format(if (narrow || stacked) narrowEventDate else compactEventDate)
         val dateWidth = (maxWidth * 0.435f).coerceIn(98.dp, 164.dp)

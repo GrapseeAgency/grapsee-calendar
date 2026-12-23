@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -268,7 +270,7 @@ internal fun TactileAction(label: String,onClick: () -> Unit,primary: Boolean = 
 @Composable
 internal fun TactileOption(title: String,subtitle: String? = null,glyph: TactileGlyph = TactileGlyph.Info,
     cue: TactileCue = TactileCue.Arrow,selected: Boolean = false,enabled: Boolean = true,
-    modifier: Modifier = Modifier,onClick: () -> Unit) {
+    modifier: Modifier = Modifier,toggleRole: Role? = null,onClick: () -> Unit) {
     val p=LocalTactilePalette.current
     val violet=glyph in setOf(TactileGlyph.Layers,TactileGlyph.FocusSet,TactileGlyph.Edit,TactileGlyph.Theme,
         TactileGlyph.Repeat,TactileGlyph.Json,TactileGlyph.Target)
@@ -277,13 +279,20 @@ internal fun TactileOption(title: String,subtitle: String? = null,glyph: Tactile
     val badge=when {violet->p.violetWell;slate->p.slateWell;else->p.cobaltWell}
     val accent=when {violet->p.violetInk;slate->p.slateInk;else->p.cobaltInk}
     val shape=RoundedCornerShape(10.dp)
-    val choice=cue==TactileCue.Check
+    // Visual cues do not define a toggle's accessibility role. Radio choices
+    // retain selected semantics; checkboxes and switches expose on/off state.
+    val interaction = when {
+        toggleRole != null -> Modifier.toggleable(value=selected,enabled=enabled,role=toggleRole,
+            onValueChange={onClick()})
+        cue == TactileCue.Check -> Modifier.selectable(selected=selected,enabled=enabled,
+            role=Role.RadioButton,onClick=onClick)
+        else -> Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)
+    }
     Row(modifier.fillMaxWidth().heightIn(min=if(subtitle==null)50.dp else 54.dp)
         .shadow(if(p.dark)1.dp else 1.4.dp,TactileRowCorners).clip(TactileRowCorners)
         .background(if(selected)p.selected else p.row)
         .border(if(selected)1.dp else .72.dp,if(selected)p.selectedLine else p.line,TactileRowCorners)
-        .clickable(enabled=enabled,role=if(choice)Role.RadioButton else Role.Button,onClick=onClick)
-        .semantics { if(choice) this.selected=selected }
+        .then(interaction)
         .padding(horizontal=10.dp,vertical=7.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(34.dp).clip(shape).background(if(enabled)badge else p.field)

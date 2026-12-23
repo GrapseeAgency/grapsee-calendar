@@ -1,9 +1,37 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:allowBackup="false" android:label="Grapsee Calendar" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@drawable/mark">
-        <receiver android:name=".CalendarNoticeReceiver" android:exported="false"/>
+        <receiver android:name=".CalendarNoticeReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+            </intent-filter>
+        </receiver>
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
+        <!-- The public HTTPS entry validates the actual returned URI before
+             forwarding explicitly to AppAuth inside this application. -->
+        <activity android:name=".CalendarIdentityCallbackActivity"
+            android:enabled="${calendarNativeIdentityEnabled}" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="grapsee.com" android:path="/native/calendar/android/callback"/>
+            </intent-filter>
+        </activity>
+        <!-- Replace the library activity, not just its attributes: no generic
+             redirect intent-filter (including custom scheme) survives. -->
+        <activity android:name="net.openid.appauth.RedirectUriReceiverActivity"
+            android:enabled="${calendarNativeIdentityEnabled}" android:exported="false"
+            tools:node="replace"/>
+        <activity android:name="net.openid.appauth.AuthorizationManagementActivity"
+            android:enabled="${calendarNativeIdentityEnabled}" android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden"
+            android:launchMode="singleTask" android:theme="@style/Theme.AppCompat.Translucent.NoTitleBar"
+            tools:node="replace"/>
     </application>
 </manifest>

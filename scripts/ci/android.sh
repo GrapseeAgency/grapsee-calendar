@@ -17,4 +17,5 @@ test -s "$apk"
 unzip -tqq "$apk"
 unzip -Z1 "$apk" | grep -x 'AndroidManifest.xml'
 unzip -Z1 "$apk" | grep -x 'classes.dex'
+bash scripts/ci/check-android-apk-permissions.sh "$apk"
 sha256sum "$apk"
