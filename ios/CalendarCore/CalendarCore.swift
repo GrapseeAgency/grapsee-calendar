@@ -44,6 +44,21 @@ enum Days {
     }
     return cells
   }
+  static func monthKey(_ date: Date) -> String { String(key(date).prefix(7)) }
+  static func consecutive(from start: Date, count: Int) -> [Date] {
+    (0..<count).compactMap { offset in
+      guard let day = calendar.date(byAdding: .day, value: offset, to: start), date(key(day)) != nil
+      else { return nil }
+      return day
+    }
+  }
+  // The Home design is Sunday-first, including adjacent dates and six complete weeks.
+  static func homeMonthDates(_ selected: Date) -> [Date] {
+    guard let first = calendar.date(from: calendar.dateComponents([.year, .month], from: selected))
+    else { return [] }
+    let preceding = calendar.component(.weekday, from: first) - 1
+    return (0..<42).compactMap { calendar.date(byAdding: .day, value: $0 - preceding, to: first) }
+  }
   static func display(_ d: Date, _ template: String) -> String {
     let f = DateFormatter()
     f.locale = .current
@@ -57,6 +72,9 @@ enum Days {
     return display(d, "jm")
   }
 }
+enum CalendarCategory: String, CaseIterable, Codable {
+  case general, work, personal, focus
+}
 struct PlanEvent: Identifiable, Codable, Equatable {
   let id: UUID
   var title: String
@@ -64,6 +82,12 @@ struct PlanEvent: Identifiable, Codable, Equatable {
   var start: Int?
   var end: Int?
   var notes: String
+  var category: CalendarCategory? = nil
+  var displayCategory: CalendarCategory { category ?? .general }
+  var durationMinutes: Int {
+    guard let start, let end else { return 0 }
+    return end - start
+  }
   func checked() throws -> Self {
     guard !title.isEmpty, title == title.trimmingCharacters(in: .whitespacesAndNewlines),
       title.utf16.count <= 160

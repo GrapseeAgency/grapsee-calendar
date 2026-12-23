@@ -7,7 +7,7 @@ This repository contains two native review builds in source form: an Android app
 ## A first visit
 
 1. Open the month grid and choose a day. Dots mark dates with at least one event.
-2. Choose **New event**, add a title, and tap **Save**. Leave **All day** on for a birthday or deadline. Turn it off to add start and end times for one date.
+2. Tap the round **+** or the **Add event for…** bar, add a title, and tap **Save**. Leave **All day** on for a birthday or deadline. Turn it off to add start and end times for one date.
 3. Tap any entry to edit it. Deleting asks for confirmation. Switch to **Agenda** to see the current month's entries grouped by their visible date labels. **Today** returns you to the current local date.
 
 4. To take one plan with you, open a saved event and review **Export saved event**. Saved notes stay out unless you turn on **Include saved notes** for that file. Choose **Save .ics file** and pick where to save it. Open or attach the file yourself in an app that accepts calendar files.
@@ -30,7 +30,7 @@ Calendar is a Grapsee product project alongside the separate Phone and Contacts 
 
 ## What does an event's time mean?
 
-A time is a **floating wall-clock time** on its selected date. An event at 09:00 stays at 09:00 when you travel: it is not a meeting fixed to an instant in another time zone. Dates use the Gregorian calendar; weeks begin on Monday. A timed event must finish later on the same day. Recurrence, multi-day entries, reminders, invitations and sync are not implemented.
+A time is a **floating wall-clock time** on its selected date. An event at 09:00 stays at 09:00 when you travel: it is not a meeting fixed to an instant in another time zone. Dates use the Gregorian calendar; the Home month grid begins on Sunday. A timed event must finish later on the same day. Recurrence, multi-day entries, reminders, invitations and sync are not implemented.
 
 ## Project distribution
 

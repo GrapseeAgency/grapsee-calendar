@@ -118,12 +118,75 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
+  func testReferenceMonthHomeAndInteractions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = UUID().uuidString
+    app.launchEnvironment["GRAPSEE_CALENDAR_HOME_PREVIEW"] = "1"
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+    ]
+    app.launch()
+
+    let selected = app.buttons["calendar.day.2027-01-12"]
+    let summary = app.staticTexts["calendar.summary"]
+    XCTAssertTrue(selected.waitForExistence(timeout: 8))
+    XCTAssertTrue(summary.waitForExistence(timeout: 8))
+    XCTAssertEqual(summary.label, "4 events • 4h 45m")
+    XCTAssertTrue(row("Morning Review & Plan", in: app).isHittable)
+    XCTAssertTrue(row("Reading Hour: Color and Typography", in: app).isHittable)
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    let capture = XCTAttachment(
+      data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png"
+    )
+    capture.name = "calendar-home-reference-ios"
+    capture.lifetime = .keepAlways
+    add(capture)
+
+    app.buttons["calendar.day.2027-01-13"].tap()
+    XCTAssertTrue(row("Work sample", in: app).waitForExistence(timeout: 8))
+    XCTAssertEqual(summary.label, "3 events")
+    app.buttons["calendar.today"].tap()
+    XCTAssertTrue(row("Morning Review & Plan", in: app).waitForExistence(timeout: 8))
+
+    app.buttons["calendar.layers"].tap()
+    let personal = app.switches["calendar.category.personal"]
+    XCTAssertTrue(personal.waitForExistence(timeout: 8))
+    personal.tap()
+    app.buttons["calendar.panel.done"].tap()
+    XCTAssertEqual(summary.label, "3 events • 3h 45m")
+    XCTAssertFalse(row("Midday music break", in: app).exists)
+
+    app.buttons["calendar.search"].tap()
+    let search = app.textFields["calendar.search.query"]
+    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    search.tap()
+    search.typeText("Morning Review")
+    let result = app.buttons.matching(identifier: "calendar.search.result").firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 8))
+    result.tap()
+    XCTAssertTrue(row("Morning Review & Plan", in: app).waitForExistence(timeout: 8))
+
+    app.buttons["calendar.mode.Day"].tap()
+    XCTAssertFalse(selected.exists)
+    XCTAssertTrue(row("Morning Review & Plan", in: app).isHittable)
+    app.buttons["calendar.mode.Month"].tap()
+    XCTAssertTrue(selected.waitForExistence(timeout: 8))
+
+    app.buttons["calendar.fab"].tap()
+    XCTAssertTrue(app.textFields["calendar.title"].waitForExistence(timeout: 8))
+    app.buttons["calendar.cancel"].tap()
+    XCTAssertTrue(selected.waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   private func launch(_ token: UUID) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    let month = app.staticTexts["calendar.month"]
+    let month = app.descendants(matching: .any).matching(identifier: "calendar.month").firstMatch
     XCTAssertTrue(month.waitForExistence(timeout: 8))
     XCTAssertEqual(month.label, "February 2032", "Fixture must start at the synthetic date")
     return app

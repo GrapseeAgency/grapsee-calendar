@@ -23,6 +23,8 @@ object Codec {
                         if (v.isNull("start")) null else v.getInt("start"),
                         if (v.isNull("end")) null else v.getInt("end"),
                         v.getString("notes"),
+                        if (v.has("category")) EventCategory.fromWire(v.getString("category"))
+                        else EventCategory.GENERAL,
                     )
                     .validate()
             }
@@ -43,6 +45,7 @@ object Codec {
                     .put("start", e.start ?: JSONObject.NULL)
                     .put("end", e.end ?: JSONObject.NULL)
                     .put("notes", e.notes)
+                    .also { if (e.category != EventCategory.GENERAL) it.put("category", e.category.wire) }
             )
         }
         return JSONObject().put("version", 1).put("events", arr).toString()

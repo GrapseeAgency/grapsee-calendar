@@ -23,6 +23,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(device({"devices": {runtime: [dict(self.phone, name="iPad"), self.phone]}}),
                          self.phone["udid"].upper())
 
+    def test_iphone_capture_prefers_a_match_over_unrelated_max_size(self):
+        runtime = "com.apple.CoreSimulator.SimRuntime.iOS-18-6"
+        base = dict(self.phone, name="iPhone 16 Pro", udid="12345678-abcd-abcd-abcd-1234567890ac")
+        self.assertEqual(device({"devices": {runtime: [dict(self.phone, name="iPhone 16 Pro Max"), base]}}),
+                         base["udid"].upper())
+
     def test_scheme(self):
         self.assertEqual(scheme({"workspace": {"schemes": ["CalendarCore"]}}), "CalendarCore")
         self.assertEqual(scheme({"workspace": {"schemes": ["CalendarCore", "CalendarCore-Package"]}}), "CalendarCore-Package")

@@ -23,6 +23,20 @@ class CodecTest {
     }
 
     @Test
+    fun legacyEntriesAndCategoriesRoundTrip() {
+        val legacy = """{"version":1,"events":[{"id":"old","title":"Legacy entry","day":"2028-02-29","start":null,"end":null,"notes":""}]}"""
+        assertEquals(EventCategory.GENERAL, Codec.decode(legacy).single().category)
+        val all = EventCategory.entries.map { e(it.wire).copy(category = it) }
+        val saved = Codec.encode(all)
+        assertEquals(all.sortedWith(Entry.order), Codec.decode(saved))
+        for (category in EventCategory.entries.filter { it != EventCategory.GENERAL }) {
+            assertTrue(saved.contains("\"category\":\"${category.wire}\""))
+        }
+        val invalid = saved.replace("\"category\":\"work\"", "\"category\":17")
+        assertTrue(runCatching { Codec.decode(invalid) }.isFailure)
+    }
+
+    @Test
     fun preserveEditAndDelete() {
         val a = e("a")
         val b = e("b")

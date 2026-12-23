@@ -5,8 +5,10 @@ import android.util.AtomicFile
 import java.io.File
 import java.io.FileNotFoundException
 
-class Store(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "calendar-v1.json"))
+class Store internal constructor(context: Context, filename: String) {
+    constructor(context: Context) : this(context, "calendar-v1.json")
+
+    private val file = AtomicFile(File(context.noBackupFilesDir, filename))
 
     fun load(): List<Entry> {
         val s =

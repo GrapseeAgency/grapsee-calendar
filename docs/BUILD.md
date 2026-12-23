@@ -43,11 +43,13 @@ xcodebuild -project GrapseeCalendar.xcodeproj -scheme GrapseeCalendar \
 
 The tests exercise real screens and file persistence, with a fresh synthetic store per fixture. They do not reset or read the normal calendar store. See [the acceptance checklist](REVIEW.md) for further manual cases.
 
-## What the proposed GitHub check runs
+## What GitHub Actions runs
 
-On a push to `main`, **Native Calendar checks** would run two independent jobs:
+On a push to `main`, **Native Calendar checks** has two jobs:
 
-- **Android** builds the Compose debug APK on Ubuntu, checks its manifest and DEX entries, and reads Gradle's JUnit results for both the codec and event suites. It does not launch the Android UI.
-- **iOS** builds the app with code signing disabled and asks a booted iPhone simulator to install and launch it. It then tests an unchanged copy of the Foundation package on that simulator and runs the separate Calendar UI test target. The workflow requires at least eight passing core cases and both UI journeys, with no skips, expected failures or failures.
+- **Android** builds the Compose debug APK, checks the package, and runs the Kotlin unit tests. The Home check installs the debug and instrumentation APKs on an isolated API 35 emulator. Its test captures the actual display at 1080 × 2388 px / 443 dpi and checks the interactive Home. The runner must have a usable SDK with pre-approved package licenses; the job does not accept terms, install a release or request device permissions.
+- **iOS** builds, installs and launches the app on an iPhone simulator and runs the package tests and UI journeys. It prefers iPhone 16 Pro or a similarly sized model. The screenshot is the one explicit attachment of the passing Home fixture test, not an arbitrary test-failure screenshot.
 
-There is no release build, store submission, artifact upload, manual trigger or deployment step. The jobs use a read-only checkout and synthetic test data. A workflow file is not a build receipt: look for both jobs passing on the exact commit you plan to review. If the runner lacks the configured SDK or an eligible simulator, the corresponding check must fail, not silently substitute another platform. The simulator and runner image contents can change; see GitHub's [Ubuntu 24.04 inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) and [macOS 15 inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md).
+Each successful platform job retains only its synthetic Home PNG and JSON receipt in a commit-named Actions artifact for five days. No private reference image, event database, app binary, or test-result bundle is uploaded. There is no release, store submission, manual trigger or deployment. Check the run for the exact SHA; previous runs do not validate this Home, and no run alone proves a pixel-perfect match.
+
+The runner inventories can change: [Ubuntu 24.04](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) and [macOS 15](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md).

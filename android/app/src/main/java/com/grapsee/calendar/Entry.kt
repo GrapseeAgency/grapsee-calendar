@@ -3,6 +3,18 @@ package com.grapsee.calendar
 import java.time.LocalDate
 import java.util.UUID
 
+enum class EventCategory(val wire: String, val label: String) {
+    GENERAL("general", "General"),
+    WORK("work", "Work"),
+    PERSONAL("personal", "Personal"),
+    FOCUS("focus", "Focus");
+
+    companion object {
+        fun fromWire(value: String) = entries.firstOrNull { it.wire == value }
+            ?: error("Unsupported event category.")
+    }
+}
+
 /** Floating local civil dates/times: never converted between zones. */
 data class Entry(
     val id: String,
@@ -11,6 +23,7 @@ data class Entry(
     val start: Int?,
     val end: Int?,
     val notes: String,
+    val category: EventCategory = EventCategory.GENERAL,
 ) {
     fun validate(): Entry {
         require(
@@ -37,7 +50,8 @@ data class Entry(
             end: Int?,
             notes: String,
             id: String = UUID.randomUUID().toString(),
-        ) = Entry(id, title.trim(), day, start, end, notes.trim()).validate()
+            category: EventCategory = EventCategory.GENERAL,
+        ) = Entry(id, title.trim(), day, start, end, notes.trim(), category).validate()
 
         val order =
             compareBy<Entry>(

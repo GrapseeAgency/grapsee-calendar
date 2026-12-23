@@ -13,7 +13,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -22,9 +22,23 @@ jobs:
         run: |
           python3 scripts/check-project.py
           python3 scripts/ci/test_gate.py
+          python3 scripts/ci/test_screen_receipt.py
       - name: Build the Compose debug APK and run the Kotlin unit tests
         shell: bash
         run: bash scripts/ci/android.sh
+      - name: Exercise the real Calendar Home on Android and capture the screen
+        env:
+          CALENDAR_VISUAL_DIR: ${{ runner.temp }}/calendar-visual
+        run: bash scripts/ci/android-home.sh
+      - name: Keep the synthetic Android Home capture and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-home-android-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/android-home.png
+            ${{ runner.temp }}/calendar-visual/android-home.json
+          if-no-files-found: error
+          retention-days: 5
   ios:
     runs-on: macos-15
     timeout-minutes: 45
@@ -34,4 +48,15 @@ jobs:
           persist-credentials: false
       - name: Build and launch the app, then run core and UI tests on an iPhone simulator
         shell: bash
+        env:
+          CALENDAR_VISUAL_DIR: ${{ runner.temp }}/calendar-visual
         run: bash scripts/ci/ios.sh
+      - name: Keep the synthetic iPhone Home capture and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-home-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-home.png
+            ${{ runner.temp }}/calendar-visual/ios-home.json
+          if-no-files-found: error
+          retention-days: 5

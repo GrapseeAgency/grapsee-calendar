@@ -20,7 +20,9 @@ def device(data):
             if entry.get("isAvailable") is not True or not entry["name"].startswith("iPhone"):
                 continue
             udid = str(uuid.UUID(entry["udid"])).upper()
-            options.append((number, entry.get("state") == "Booted", entry["name"], udid))
+            # Closest common native canvases to the reference phone (not its outer frame).
+            preferred = {"iPhone 16 Pro": 4, "iPhone 15 Pro": 3, "iPhone 16": 2, "iPhone 15": 1}
+            options.append((preferred.get(entry["name"], 0), number, entry.get("state") == "Booted", entry["name"], udid))
     if not options:
         raise ValueError("No available iPhone simulator with iOS 16 or later")
     return max(options)[-1]
