@@ -116,10 +116,31 @@ private extension CalendarCategory {
   var accent: Color {
     switch self {
     case .general: return Color(red: 0.43, green: 0.49, blue: 0.55)
-    case .work: return Color(red: 0.42, green: 0.56, blue: 0.85)
-    case .personal: return Color(red: 0.39, green: 0.65, blue: 0.52)
-    case .focus: return Color(red: 0.63, green: 0.48, blue: 0.78)
+    case .work: return Color(red: 0.50, green: 0.61, blue: 0.86)
+    case .personal: return Color(red: 0.51, green: 0.73, blue: 0.61)
+    case .focus: return Color(red: 0.68, green: 0.55, blue: 0.82)
     }
+  }
+}
+private struct CalendarLayersGlyph: Shape {
+  func path(in rect: CGRect) -> Path {
+    let w = rect.width / 24
+    let h = rect.height / 24
+    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      CGPoint(x: rect.minX + x * w, y: rect.minY + y * h)
+    }
+    var path = Path()
+    path.move(to: point(2, 7))
+    path.addLine(to: point(12, 2))
+    path.addLine(to: point(22, 7))
+    path.addLine(to: point(12, 12))
+    path.closeSubpath()
+    for y in [CGFloat(12), 17] {
+      path.move(to: point(2, y))
+      path.addLine(to: point(12, y + 5))
+      path.addLine(to: point(22, y))
+    }
+    return path
   }
 }
 @MainActor
@@ -136,7 +157,7 @@ struct CalendarHome: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .body) private var dayFont: CGFloat = 13.5
   @ScaledMetric(relativeTo: .headline) private var titleFont: CGFloat = 18.0
-  @ScaledMetric(relativeTo: .body) private var eventFont: CGFloat = 12.5
+  @ScaledMetric(relativeTo: .body) private var eventFont: CGFloat = 13.0
   @ScaledMetric(relativeTo: .caption) private var smallFont: CGFloat = 11.0
   @ScaledMetric(relativeTo: .body) private var dayRowUnit: CGFloat = 51.4
 
@@ -149,10 +170,22 @@ struct CalendarHome: View {
   private var dark: Bool { scheme == .dark }
   private var paper: Color { dark ? Color(white: 0.10) : Color(red: 0.986, green: 0.980, blue: 0.963) }
   private var agendaPaper: Color { dark ? Color(white: 0.13) : Color(red: 0.974, green: 0.966, blue: 0.941) }
-  private var segmentPaper: Color { dark ? Color(white: 0.17) : Color(red: 0.944, green: 0.928, blue: 0.907) }
+  private var cardPaper: Color { dark ? Color(white: 0.15) : Color(red: 0.986, green: 0.981, blue: 0.959) }
+  private var segmentPaper: Color { dark ? Color(white: 0.17) : Color(red: 0.946, green: 0.932, blue: 0.910) }
   private var rule: Color { dark ? Color.white.opacity(0.19) : Color(red: 0.85, green: 0.83, blue: 0.79) }
-  private var blue: Color { Color(red: 0.21, green: 0.41, blue: 0.85) }
-  private var tileBlue: Color { Color(red: 0.27, green: 0.45, blue: 0.84) }
+  private var blue: Color { Color(red: 0.19, green: 0.39, blue: 0.87) }
+  private var tileFill: LinearGradient {
+    LinearGradient(
+      colors: [Color(red: 0.25, green: 0.44, blue: 0.84), Color(red: 0.23, green: 0.40, blue: 0.83)],
+      startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+  }
+  private var fabFill: LinearGradient {
+    LinearGradient(
+      colors: [Color(red: 0.24, green: 0.44, blue: 0.90), blue],
+      startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+  }
   private var mutedBlue: Color { dark ? Color(red: 0.73, green: 0.83, blue: 1) : Color(red: 0.16, green: 0.32, blue: 0.62) }
   private var today: Date { book.homeToday }
   private var filtered: [PlanEvent] { book.events.filter { visible.contains($0.displayCategory) } }
@@ -164,22 +197,23 @@ struct CalendarHome: View {
       GeometryReader { viewport in
         ScrollView {
           VStack(spacing: 0) {
-            header
+            header(viewportWidth: viewport.size.width)
             separator
-            content(viewportWidth: viewport.size.width)
+            content(viewportSize: viewport.size)
           }
         }
         .id(mode)
+        .background(agendaPaper)
         .overlay(alignment: .bottomTrailing) {
           if book.ready && !typeSize.isAccessibilitySize {
             Button(action: addEvent) {
               Image(systemName: "plus").font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
-                .background(blue, in: Circle())
-                .shadow(color: blue.opacity(0.29), radius: 4, y: 3)
+                .background(fabFill, in: Circle())
+                .shadow(color: blue.opacity(0.28), radius: 5, y: 4)
             }.buttonStyle(.plain).accessibilityLabel("New event")
-              .accessibilityIdentifier("calendar.fab").padding(.trailing, 13).padding(.bottom, 12)
+              .accessibilityIdentifier("calendar.fab").padding(.trailing, 14).padding(.bottom, 9)
           }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { quickAdd }
@@ -209,9 +243,13 @@ struct CalendarHome: View {
     Rectangle().fill(rule).frame(height: 0.65).accessibilityHidden(true)
   }
 
-  private var header: some View {
-    VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? 4 : 0) {
-      HStack(spacing: 1) {
+  private func header(viewportWidth: CGFloat) -> some View {
+    let large = typeSize.isAccessibilitySize
+    let toolbarHeight: CGFloat = large ? 44 : 32
+    // Native status and navigation insets stay outside the app's toolbar.
+    let iconWidth: CGFloat = large ? 44 : min(38, max(33, viewportWidth / 10.6))
+    return VStack(alignment: .leading, spacing: large ? 4 : 0) {
+      HStack(spacing: 0) {
         Menu {
           Button { day = Days.stepMonth(day, -1) } label: {
             Label("Previous month", systemImage: "chevron.left")
@@ -225,23 +263,37 @@ struct CalendarHome: View {
         } label: {
           HStack(spacing: 6) {
             Text(Days.display(day, "MMMMyyyy")).font(.system(size: titleFont, weight: .semibold))
-            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
               .foregroundStyle(.secondary).accessibilityHidden(true)
-          }.frame(minHeight: 44).contentShape(Rectangle())
+          }.frame(minHeight: toolbarHeight).contentShape(Rectangle())
         }.foregroundStyle(.primary)
           .accessibilityLabel(Days.display(day, "MMMMyyyy"))
           .accessibilityIdentifier("calendar.month")
         Spacer(minLength: 0)
-        icon("magnifyingglass", label: "Search events", id: "calendar.search") {
+        toolbarButton("Search events", id: "calendar.search", width: iconWidth, height: toolbarHeight) {
           query = ""; panel = .search
+        } glyph: {
+          Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .regular))
         }
-        icon("square.3.layers.3d", label: "Calendar categories", id: "calendar.layers") {
+        toolbarButton("Calendar categories", id: "calendar.layers", width: iconWidth, height: toolbarHeight) {
           panel = .calendars
+        } glyph: {
+          CalendarLayersGlyph()
+            .stroke(style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+            .frame(width: 20, height: 20)
         }
-        icon("person.crop.circle.fill", label: "About this calendar", id: "calendar.about") {
+        toolbarButton("About this calendar", id: "calendar.about", width: iconWidth, height: toolbarHeight) {
           panel = .about
+        } glyph: {
+          Image(systemName: "person.fill")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(dark ? Color(white: 0.83) : Color(red: 0.33, green: 0.40, blue: 0.37))
+            .frame(width: 24, height: 24)
+            .background(
+              dark ? Color(white: 0.24) : Color(red: 0.84, green: 0.87, blue: 0.82), in: Circle()
+            )
         }
-      }
+      }.padding(.trailing, -6)
       Button {
         day = today
       } label: {
@@ -251,16 +303,21 @@ struct CalendarHome: View {
           .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 25, alignment: .leading)
           .contentShape(Rectangle().inset(by: -7))
       }.buttonStyle(.plain).accessibilityIdentifier("calendar.today")
-      modeStrip.padding(.top, 2).padding(.bottom, 5)
-    }.foregroundStyle(.primary).padding(.horizontal, 13).padding(.top, 1)
+      modeStrip.padding(.top, 7).padding(.bottom, 10)
+    }
+    .foregroundStyle(.primary).padding(.horizontal, 14).padding(.top, 1)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(paper)
   }
 
-  private func icon(_ symbol: String, label: String, id: String, action: @escaping () -> Void)
-    -> some View
-  {
+  private func toolbarButton<Glyph: View>(
+    _ label: String, id: String, width: CGFloat, height: CGFloat,
+    action: @escaping () -> Void, @ViewBuilder glyph: () -> Glyph
+  ) -> some View {
     Button(action: action) {
-      Image(systemName: symbol).font(.system(size: 18, weight: .regular))
-        .frame(width: 44, height: 44).contentShape(Rectangle())
+      glyph()
+        .frame(width: width, height: height)
+        .contentShape(Rectangle().inset(by: -3))
     }.buttonStyle(.plain).accessibilityLabel(label).accessibilityIdentifier(id)
   }
 
@@ -298,16 +355,18 @@ struct CalendarHome: View {
         .padding(.horizontal, fills ? 1 : 9).padding(.vertical, 5)
         .frame(maxWidth: fills ? .infinity : nil, minHeight: 26)
         .foregroundStyle(mode == option ? Color.white : Color.primary)
-        .background(mode == option ? tileBlue : .clear, in: RoundedRectangle(cornerRadius: 11))
+        .background {
+        if mode == option { RoundedRectangle(cornerRadius: 11).fill(tileFill) }
+      }
         .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityAddTraits(mode == option ? .isSelected : [])
       .accessibilityIdentifier("calendar.mode." + option.rawValue)
   }
 
-  @ViewBuilder private func content(viewportWidth: CGFloat) -> some View {
+  @ViewBuilder private func content(viewportSize: CGSize) -> some View {
     switch mode {
     case .month:
-      monthGrid(viewportWidth: viewportWidth)
+      monthGrid(viewportSize: viewportSize)
       separator
       agendaSection(day, entries: byDay[Days.key(day)] ?? [], dayTitle: true)
     case .agenda:
@@ -326,10 +385,15 @@ struct CalendarHome: View {
     }
   }
 
-  private func monthGrid(viewportWidth: CGFloat) -> some View {
-    // The reference's grid uses six complete weeks. Scale it to the content
-    // width without changing native status/safe areas or collapsing tap rows.
-    let rowHeight = max(44, dayRowUnit * min(460, viewportWidth) / 402)
+  private func monthGrid(viewportSize: CGSize) -> some View {
+    // Keep the six-week rhythm and reserve agenda room on shorter phones.
+    // At accessibility sizes the view scrolls rather than shrinking the grid.
+    let preferred = dayRowUnit * min(460, viewportSize.width) / 402
+    // Normal-density estimate: toolbar, weekday labels, four rows of agenda,
+    // and the quick-add control. Overflow remains scrollable.
+    let nonWeekBudget: CGFloat = 469
+    let compactLimit = (viewportSize.height - nonWeekBudget) / 6
+    let rowHeight = max(44, typeSize.isAccessibilitySize ? preferred : min(preferred, compactLimit))
     let dates = Days.homeMonthDates(day)
     let groupsByDay = byDay
     let labels = Days.calendar.veryShortStandaloneWeekdaySymbols
@@ -352,6 +416,7 @@ struct CalendarHome: View {
         }
       }
     }.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 10)
+      .background(paper)
       .accessibilityIdentifier("calendar.grid")
   }
 
@@ -386,29 +451,34 @@ struct CalendarHome: View {
       }.frame(height: 5.2).accessibilityHidden(true)
     }
     .frame(minWidth: size, minHeight: max(36, rowHeight - 10))
-    .background(selected ? tileBlue : .clear, in: RoundedRectangle(cornerRadius: 11))
-    .shadow(color: selected ? blue.opacity(0.25) : .clear, radius: 3, y: 3)
+    .background {
+      if selected {
+        RoundedRectangle(cornerRadius: 11).fill(tileFill)
+          .shadow(color: blue.opacity(0.20), radius: 4, y: 3)
+      }
+    }
     .frame(maxWidth: .infinity, minHeight: rowHeight)
     .contentShape(Rectangle())
   }
 
   private func agendaSection(_ date: Date, entries: [PlanEvent], dayTitle: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: 9) {
       agendaHeader(date, entries: entries, includesToday: dayTitle)
       if !book.ready {
         Button("Retry opening calendar") { book.open() }.buttonStyle(.bordered)
       } else if entries.isEmpty {
         VStack(alignment: .leading, spacing: 5) {
-          Text("Nothing scheduled").font(.headline)
-          Text("Add an event to plan this day.").font(.subheadline).foregroundStyle(.secondary)
+          Text("Nothing scheduled").font(.system(size: eventFont, weight: .semibold))
+          Text("Add an event to plan this day.").font(.system(size: smallFont)).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(card)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).background(card)
       } else {
         ForEach(entries) { event in
           eventRow(event, reservesFAB: event.id == entries.last?.id && dayTitle)
         }
       }
-    }.padding(.horizontal, 13).padding(.top, 12).padding(.bottom, 7)
+    }.padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 7)
       .frame(maxWidth: .infinity, alignment: .leading).background(agendaPaper)
   }
 
@@ -436,10 +506,10 @@ struct CalendarHome: View {
   }
 
   private var card: some View {
-    RoundedRectangle(cornerRadius: 9)
-      .fill(paper)
-      .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(rule, lineWidth: 0.65) }
-      .shadow(color: .black.opacity(dark ? 0.13 : 0.06), radius: 1.5, y: 1)
+    RoundedRectangle(cornerRadius: 10)
+      .fill(cardPaper)
+      .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(rule, lineWidth: 0.7) }
+      .shadow(color: .black.opacity(dark ? 0.13 : 0.09), radius: 1.4, y: 1.5)
   }
 
   private func eventRow(_ event: PlanEvent, reservesFAB: Bool) -> some View {
@@ -447,6 +517,7 @@ struct CalendarHome: View {
     let detail = event.displayCategory.title + (event.notes.isEmpty ? "" : " • " + event.notes)
     let times = VStack(alignment: .leading, spacing: 4) {
       Text(time).font(.system(size: smallFont, weight: .semibold)).monospacedDigit()
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.86)
       if event.durationMinutes > 0 {
         Text(duration(event.durationMinutes)).font(.system(size: smallFont))
           .foregroundStyle(.secondary)
@@ -454,9 +525,9 @@ struct CalendarHome: View {
     }
     let words = VStack(alignment: .leading, spacing: 4) {
       Text(event.title).font(.system(size: eventFont, weight: .semibold))
-        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.92)
       Text(detail).font(.system(size: smallFont)).foregroundStyle(.secondary)
-        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.88)
     }
     return Button {
       editEvent(event)
@@ -465,17 +536,17 @@ struct CalendarHome: View {
         if typeSize.isAccessibilitySize {
           VStack(alignment: .leading, spacing: 6) { words; times }
         } else {
-          HStack(alignment: .center, spacing: 8) {
-            times.frame(width: 72, alignment: .leading)
+          HStack(alignment: .center, spacing: 9) {
+            times.frame(width: 74, alignment: .leading)
             RoundedRectangle(cornerRadius: 2).fill(event.displayCategory.accent)
-              .frame(width: 3.5, height: 30).accessibilityHidden(true)
+              .frame(width: 3.5, height: 32).accessibilityHidden(true)
             words
           }
         }
       }
-      .padding(.leading, 10).padding(.trailing, reservesFAB && !typeSize.isAccessibilitySize ? 43 : 9)
+      .padding(.leading, 11).padding(.trailing, reservesFAB && !typeSize.isAccessibilitySize ? 43 : 9)
       .padding(.vertical, 7)
-      .frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
       .contentShape(Rectangle())
       .background(card)
     }.buttonStyle(.plain)
@@ -540,13 +611,13 @@ struct CalendarHome: View {
       Button(action: addEvent) {
         Label("Add event for \(Days.display(day, "EEEE"))…", systemImage: "plus")
           .font(.system(size: eventFont)).foregroundStyle(.secondary)
-          .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+          .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
           .background(dark ? Color(white: 0.16) : Color.white, in: RoundedRectangle(cornerRadius: 8))
           .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(rule, lineWidth: 0.65).allowsHitTesting(false) }
           .shadow(color: .black.opacity(dark ? 0.10 : 0.05), radius: 1.5, y: 1)
           .padding(.vertical, 5).contentShape(Rectangle())
       }.buttonStyle(.plain).disabled(!book.ready).accessibilityIdentifier("calendar.new")
-        .padding(.horizontal, 13).padding(.vertical, 3)
+        .padding(.horizontal, 14)
     }.background(paper.ignoresSafeArea(edges: .bottom))
   }
 
