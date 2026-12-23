@@ -127,7 +127,8 @@ internal fun CalendarKeyboardGuide(onBack:()->Unit,onSettings:()->Unit,onCommand
                                 BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=29.dp)
                                     .testTag("shortcut-${row.id}").clickable(role=Role.Button,onClick=click)
                                     .padding(horizontal=11.dp,vertical=4.dp)){
-                                    if(maxWidth < 290.dp || scale>1.3f) {
+                                    val availableWidth = maxWidth
+                                    if(availableWidth < 290.dp || scale>1.3f) {
                                         Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
                                             Text(row.name,color=ink,fontSize=12.sp,lineHeight=16.sp)
                                             ShortcutKeys(row,ink,muted,border,paper)
@@ -136,7 +137,7 @@ internal fun CalendarKeyboardGuide(onBack:()->Unit,onSettings:()->Unit,onCommand
                                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                                             horizontalArrangement=Arrangement.spacedBy(7.dp)){
                                             Text(row.name, Modifier.weight(1f),color=ink,fontSize=12.sp,lineHeight=16.sp)
-                                            ShortcutKeys(row,ink,muted,border,paper,maxWidth*.56f)
+                                            ShortcutKeys(row,ink,muted,border,paper,availableWidth*.56f)
                                         }
                                     }
                                 }
