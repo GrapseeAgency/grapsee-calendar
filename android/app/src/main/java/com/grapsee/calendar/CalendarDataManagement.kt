@@ -1,0 +1,419 @@
+package com.grapsee.calendar
+
+import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+internal data class CalendarDataSelection(
+    val calendarIds: Set<String>,
+    val start: LocalDate? = null,
+    val end: LocalDate? = null,
+    val json: Boolean = false,
+    val includeNotes: Boolean = false,
+    val includeDetails: Boolean = false,
+)
+internal data class CalendarBackupPoint(val key: String, val display: String)
+
+private data class DataColors(
+    val page: Color, val content: Color, val card: Color, val stroke: Color,
+    val text: Color, val muted: Color, val accent: Color, val blueFill: Color,
+    val danger: Color, val chip: Color,
+)
+private val dataLight = DataColors(
+    Color(0xfffbfaf6), Color(0xfff8f5ef), Color(0xfffcfbf7), Color(0xffded9ce),
+    Color(0xff171814), Color(0xff58564e), Color(0xff2653a4), Color(0xffdfe6f8),
+    Color(0xff9a3434), Color(0xffeeebe4),
+)
+private val dataDark = DataColors(
+    Color(0xff17191d), Color(0xff1d1f24), Color(0xff27292f), Color(0xff494b52),
+    Color(0xfff3f1ed), Color(0xffc4c1b7), Color(0xffa9c5ff), Color(0xff293d61),
+    Color(0xffffacac), Color(0xff34363c),
+)
+private val dataCard = RoundedCornerShape(10.dp)
+private val downloadBlue = Color(0xff3265d7)
+private val dataInset = 14.dp
+private enum class DataGlyph { BACK, CHEVRON, PERSON, DOWNLOAD, EXPORT, WARNING }
+@Composable
+private fun DataIcon(kind: DataGlyph, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val s = size.minDimension / 20f
+        fun line(x: Float, y: Float, x2: Float, y2: Float) {
+            drawLine(color, Offset(s*x,s*y), Offset(s*x2,s*y2), 1.35f*s, cap=StrokeCap.Round)
+        }
+        when (kind) {
+            DataGlyph.BACK -> { line(12f,3f,6f,10f); line(6f,10f,12f,17f) }
+            DataGlyph.CHEVRON -> { line(7f,4f,12f,10f); line(12f,10f,7f,16f) }
+            DataGlyph.PERSON -> {
+                drawCircle(color, 3f*s, Offset(10f*s,7f*s), style=Stroke(1.25f*s))
+                line(4f,16f,6.25f,12f); line(6.25f,12f,13.75f,12f); line(13.75f,12f,16f,16f)
+            }
+            DataGlyph.DOWNLOAD, DataGlyph.EXPORT -> {
+                val down = kind == DataGlyph.DOWNLOAD
+                line(10f,if(down) 3f else 2f,10f,if(down) 12f else 13f)
+                val tip = if(down) 12f else 2f
+                val wing = if(down) 8f else 6f
+                line(6f,wing,10f,tip); line(10f,tip,14f,wing)
+                val edge = if(down) 13f else 8f
+                line(3f,edge,3f,17f); line(3f,17f,17f,17f); line(17f,17f,17f,edge)
+                if(!down) { line(3f,edge,6f,edge); line(14f,edge,17f,edge) }
+            }
+            DataGlyph.WARNING -> {
+                line(10f,2f,2f,17f); line(2f,17f,18f,17f); line(18f,17f,10f,2f)
+                line(10f,7f,10f,11f); drawCircle(color,.9f*s,Offset(10f*s,14f*s))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DataGroup(label: String, colors: DataColors, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        Text(label,Modifier.semantics{heading()}.padding(bottom=6.dp),color=colors.muted,fontSize=11.sp,lineHeight=14.sp)
+        Column(Modifier.fillMaxWidth().shadow(1.5.dp,dataCard).clip(dataCard)
+            .background(colors.card).border(.75.dp,colors.stroke,dataCard),content=content)
+    }
+}
+
+@Composable
+private fun DataRow(label: String, colors: DataColors, value: String? = null, caption: String? = null,
+                    tag: String? = null, danger: Boolean = false, badge: Boolean = false, last: Boolean = false,
+                    action: (() -> Unit)? = null) {
+    val titleInk = if(danger) colors.danger else colors.text
+    val valueInk = if(danger) colors.danger else colors.muted
+    BoxWithConstraints(Modifier.fillMaxWidth()
+        .then(if(tag!=null) Modifier.testTag(tag) else Modifier)
+        .then(if(action!=null) Modifier.clickable(role=Role.Button,onClick=action) else Modifier)) {
+        val stacked = LocalDensity.current.fontScale > 1.30f || maxWidth < 300.dp && label.length > 22
+        val cap = maxWidth * .58f
+        Row(Modifier.fillMaxWidth().heightIn(min=if(caption==null) 28.dp else 45.dp)
+            .padding(horizontal=11.dp,vertical=if(caption==null) 5.dp else 7.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label,color=titleInk,fontSize=12.sp,lineHeight=15.sp)
+                caption?.let { Text(it,color=colors.muted,fontSize=10.5.sp,lineHeight=14.sp) }
+                if(stacked && value!=null) Text(value,color=valueInk,fontSize=11.sp,lineHeight=14.sp)
+            }
+            if(!stacked && value!=null) {
+                Spacer(Modifier.width(7.dp))
+                if(danger) {
+                    DataIcon(DataGlyph.WARNING,titleInk,Modifier.size(13.dp))
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(value,Modifier.widthIn(max=cap).then(if(badge) Modifier
+                    .background(colors.chip,RoundedCornerShape(4.dp)).padding(horizontal=5.dp,vertical=2.dp)
+                    else Modifier),color=valueInk,fontSize=11.5.sp,lineHeight=15.sp,textAlign=TextAlign.End)
+            }
+            if(action!=null && !danger) {
+                Spacer(Modifier.width(6.dp))
+                DataIcon(DataGlyph.CHEVRON,colors.muted.copy(alpha=.65f),Modifier.size(12.dp))
+            }
+        }
+    }
+    if(!last) HorizontalDivider(Modifier.padding(start=11.dp),thickness=.55.dp,color=colors.stroke)
+}
+
+@Composable
+private fun DataToggle(label: String, detail: String, checked: Boolean, colors: DataColors,
+                       tag: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag(tag).heightIn(min=45.dp)
+        .toggleable(checked,role=Role.Switch,onValueChange=onChange)
+        .padding(horizontal=11.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label,color=colors.text,fontSize=12.sp,lineHeight=16.sp)
+            Text(detail,color=colors.muted,fontSize=10.5.sp,lineHeight=14.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(38.dp,23.dp).clip(CircleShape)
+            .background(if(checked) downloadBlue else colors.stroke).padding(2.dp)) {
+            Box(Modifier.align(if(checked) Alignment.CenterEnd else Alignment.CenterStart)
+                .size(19.dp).shadow(1.dp,CircleShape).background(Color.White,CircleShape))
+        }
+    }
+}
+@Composable
+private fun DataAction(label: String, kind: DataGlyph, colors: DataColors, tag: String,
+                       prominent: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val ink = (if(prominent) colors.accent else colors.text).let { if(enabled) it else colors.muted }
+    val shape = RoundedCornerShape(if(prominent) 8.dp else 9.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min=34.dp).testTag(tag)
+        .then(if(prominent) Modifier else Modifier.shadow(1.dp,shape))
+        .clip(shape).background(if(prominent) colors.blueFill else colors.content)
+        .then(if(prominent) Modifier else Modifier.border(.75.dp,colors.stroke,shape))
+        .clickable(enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=10.dp,vertical=7.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+        DataIcon(kind,ink,Modifier.size(14.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(label,color=ink,fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.Medium,textAlign=TextAlign.Center)
+    }
+}
+private fun dataCount(n: Int, noun: String) = "$n $noun" + if(n==1) "" else "s"
+private fun storageLabel(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.getDefault(),"%.1f MB",bytes/(1024.0*1024.0))
+    bytes >= 1024L -> String.format(java.util.Locale.getDefault(),"%.1f KB",bytes/1024.0)
+    else -> "${bytes.coerceAtLeast(0)} B"
+}
+private fun dateLabel(day: LocalDate) = day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+
+@Composable
+internal fun CalendarDataScreen(
+    workspace: CalendarWorkspace, events: List<Entry>, storageBytes: Long, backups: List<CalendarBackupPoint>,
+    onBack: () -> Unit, onExport: (CalendarDataSelection) -> Unit, onBackup: () -> Unit,
+    onRestore: (CalendarBackupPoint) -> Unit, onImport: () -> Unit, onClear: () -> Unit,
+    onOffline: () -> Unit, onAutoBackup: (Boolean) -> Unit,
+) {
+    val colors = if(calendarDarkTheme()) dataDark else dataLight
+    val context = LocalContext.current
+    val available = remember(workspace.calendars) { workspace.calendars.map { it.id }.toSet() }
+    var ids by remember(available) { mutableStateOf(available) }
+    var pendingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var from by remember { mutableStateOf<LocalDate?>(null) }
+    var through by remember { mutableStateOf<LocalDate?>(null) }
+    var rangeStart by remember { mutableStateOf(LocalDate.now().coerceIn(CALENDAR_FIRST_DAY,CALENDAR_LAST_DAY)) }
+    var rangeEnd by remember { mutableStateOf(rangeStart) }
+    var json by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    var pane by remember { mutableStateOf<String?>(null) }
+    var restoreTarget by remember { mutableStateOf<CalendarBackupPoint?>(null) }
+    var clearText by remember { mutableStateOf("") }
+    val selection = CalendarDataSelection(ids,from,through,json,notes,details)
+    val inCalendars = remember(events,ids,available) {
+        events.filter { (if(it.bucketId in available) it.bucketId else it.category.wire) in ids }
+    }
+    val unbounded = from == null && through == null
+    val chosenCount by key(inCalendars,from,through) {
+        produceState<Int?>(initialValue=if(unbounded) inCalendars.size else null) {
+            if(!unbounded) {
+                val first=from ?: CALENDAR_FIRST_DAY
+                val last=through ?: CALENDAR_LAST_DAY
+                value=withContext(Dispatchers.Default) {
+                    inCalendars.sumOf { series ->
+                        ensureActive()
+                        effectiveEventDates(series,first,last).count()
+                    }
+                }
+            }
+        }
+    }
+    val recordsLabel = chosenCount?.let { dataCount(it,if(unbounded) "event" else "occurrence") } ?: "Counting…"
+    val years = remember(inCalendars) { inCalendars.minOfOrNull { it.day.year }?.let { first ->
+        val last = inCalendars.maxOf { it.day.year }; if(first==last) "$first" else "$first – $last"
+    } }
+    val relative = if(from==null && through==null) listOfNotNull(recordsLabel,years).joinToString(", ")
+        else "${from?.let(::dateLabel) ?: "First"} – ${through?.let(::dateLabel) ?: "Last"} • $recordsLabel"
+    val names = workspace.calendars.filter { it.id in ids }.joinToString(", ") { it.name }
+    fun redact() { notes=false; details=false }
+    fun datePicker(start: Boolean) {
+        val day=if(start) rangeStart else rangeEnd
+        fun noon(d:LocalDate) = Calendar.getInstance().apply { clear();set(d.year,d.monthValue-1,d.dayOfMonth,12,0,0) }.timeInMillis
+        DatePickerDialog(context,{_,year,month,number ->
+            val chosen=LocalDate.of(year,month+1,number).coerceIn(CALENDAR_FIRST_DAY,CALENDAR_LAST_DAY)
+            if(start) {rangeStart=chosen; if(rangeEnd<chosen)rangeEnd=chosen}
+            else {rangeEnd=chosen; if(rangeStart>chosen)rangeStart=chosen}
+        },day.year,day.monthValue-1,day.dayOfMonth).also {
+            it.datePicker.minDate=noon(CALENDAR_FIRST_DAY);it.datePicker.maxDate=noon(CALENDAR_LAST_DAY)
+        }.show()
+    }
+    fun applyRange(start: LocalDate?, end: LocalDate?) {
+        if(from!=start || through!=end) redact()
+        from=start;through=end;pane=null
+    }
+    BackHandler(onBack=onBack)
+    Column(Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing)
+        .testTag("calendar-data-management")) {
+        val safeTop=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        Spacer(Modifier.height((41.5.dp-safeTop).coerceIn(0.dp,23.dp)))
+        Row(Modifier.fillMaxWidth().heightIn(min=46.5.dp).padding(end=14.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.size(41.dp,44.dp).clickable(role=Role.Button,onClick=onBack)
+                .semantics{contentDescription="Back to settings"}.testTag("calendar-data-back"),contentAlignment=Alignment.Center) {
+                DataIcon(DataGlyph.BACK,colors.text,Modifier.size(18.dp))
+            }
+            Text("Export & Data Management",Modifier.weight(1f),color=colors.text,fontSize=17.sp,lineHeight=21.sp,
+                fontWeight=FontWeight.SemiBold)
+            Box(Modifier.size(24.dp).background(colors.chip,CircleShape),contentAlignment=Alignment.Center) {
+                DataIcon(DataGlyph.PERSON,colors.muted,Modifier.size(16.dp))
+            }
+        }
+        HorizontalDivider(thickness=.7.dp,color=colors.stroke)
+        Column(Modifier.weight(1f).fillMaxWidth().background(colors.content).verticalScroll(rememberScrollState())
+            .padding(horizontal=dataInset,vertical=14.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            DataGroup("EXPORT CALENDAR DATA (.ICS / JSON)",colors) {
+                DataRow("Export Format",colors,if(json) "Calendar JSON (.json)" else "iCalendar (.ics) – Standard",
+                    tag="calendar-data-format",action={pane="format"})
+                DataRow("Calendars to Include",colors,tag="calendar-data-calendars",action={pendingIds=ids;pane="calendars"})
+                Row(Modifier.fillMaxWidth().heightIn(min=28.dp).clickable(role=Role.Button){pendingIds=ids;pane="calendars"}
+                    .padding(horizontal=11.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(if(ids.isEmpty()) "None selected" else "${ids.size} selected ($names)",
+                        Modifier.weight(1f),color=colors.muted,fontSize=11.5.sp,lineHeight=15.sp,textAlign=TextAlign.End)
+                    Spacer(Modifier.width(6.dp));DataIcon(DataGlyph.CHEVRON,colors.muted.copy(alpha=.65f),Modifier.size(12.dp))
+                }
+                HorizontalDivider(Modifier.padding(start=11.dp),thickness=.55.dp,color=colors.stroke)
+                DataRow("Date Range",colors,if(from==null && through==null) "All time ($relative)" else relative,
+                    tag="calendar-data-range",action={pane="range"})
+                val privacy = listOfNotNull("notes".takeIf{notes},"locations & links".takeIf{details})
+                DataRow("Privacy & Sensitive Data",colors,if(privacy.isEmpty()) "Notes & details excluded"
+                    else "Include " + privacy.joinToString(" + "),tag="calendar-data-privacy",action={pane="privacy"})
+                Column(Modifier.fillMaxWidth().padding(start=11.dp,end=11.dp,top=9.dp,bottom=9.dp)) {
+                    DataAction(if(json) "Generate .json Export File" else "Generate .ics Export File",
+                        DataGlyph.DOWNLOAD,colors,"calendar-data-generate",false,enabled=(chosenCount ?: 0)>0) { onExport(selection); redact() }
+                    Text(if(chosenCount==null) "Counting events in this date range…"
+                        else if(chosenCount==0) "No events in this selection."
+                        else if(from!=null || through!=null) "Only matching dates; repeats exported as individual occurrences."
+                        else if(json) "Calendar event records • choose where to save"
+                        else "Standard iCalendar file • choose where to save",
+                        Modifier.fillMaxWidth().padding(top=4.dp),color=colors.muted,fontSize=10.5.sp,lineHeight=14.sp,
+                        textAlign=TextAlign.Center)
+                }
+            }
+            DataGroup("LOCAL BACKUP & RESTORE",colors) {
+                DataToggle("Automatic Backups","Keep rolling daily local backups on this device",
+                    workspace.autoBackup,colors,"calendar-data-auto-backup",onAutoBackup)
+                HorizontalDivider(Modifier.padding(start=11.dp),thickness=.55.dp,color=colors.stroke)
+                DataRow("Backup Destination",colors,"On-device storage • ${dataCount(backups.size,"backup")} retained",
+                    action={pane="destination"})
+                DataRow("Create Manual Backup Now",colors,backups.firstOrNull()?.let{"Last: ${it.display}"} ?: "No backups yet",
+                    tag="calendar-data-backup",badge=backups.isNotEmpty(),action=onBackup)
+                DataRow("Restore from Backup",colors,"View ${dataCount(backups.size,"local backup")}",
+                    tag="calendar-data-restore",last=true,action={pane="backups"})
+            }
+            DataGroup("DATA SYNC & STORAGE",colors) {
+                DataRow("Local Storage Size",colors,storageLabel(storageBytes)+" • on-device files")
+                DataRow("Attachment Storage",colors,"No attachment cache")
+                DataRow("Offline & Storage",colors,"Local data only",tag="calendar-data-offline",action=onOffline)
+                DataRow("Clear All Local Data",colors,"Remove saved events",tag="calendar-data-clear",danger=true,last=true,
+                    action={clearText="";pane="clear"})
+            }
+            DataGroup("IMPORT DATA",colors) {
+                DataRow("Import .ics / .ical File",colors,caption="Review a file to merge events into your calendar",
+                    tag="calendar-data-import",action=onImport)
+                DataRow("Sync with Local System Calendar",colors,"Not connected",badge=true,last=true,action={pane="sync"})
+            }
+        }
+        HorizontalDivider(thickness=.7.dp,color=colors.stroke)
+        Box(Modifier.fillMaxWidth().background(colors.page).padding(start=dataInset,end=dataInset,top=9.dp,bottom=8.dp)) {
+            DataAction("Export All Calendar Data",DataGlyph.EXPORT,colors,"calendar-data-export-all",true,
+                enabled=events.isNotEmpty()) { pane="all" }
+        }
+    }
+    when(pane) {
+        "format" -> AlertDialog(onDismissRequest={pane=null},title={Text("Export Format")},
+            text={Column { listOf(false to "iCalendar (.ics)",true to "Calendar JSON (.json)").forEach { (desired,label) ->
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(json==desired,role=Role.RadioButton,
+                    onClick={if(json!=desired)redact();json=desired;pane=null}),verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=json==desired,onClick=null);Spacer(Modifier.width(8.dp));Text(label)
+                }
+            } }},
+            confirmButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+        "calendars" -> AlertDialog(onDismissRequest={pane=null},title={Text("Calendars to Include")},
+            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
+                TextButton(onClick={pendingIds=if(pendingIds==available) emptySet() else available}) {
+                    Text(if(pendingIds==available) "Deselect all" else "Select all")
+                }
+                workspace.calendars.forEach { bucket ->
+                    val selected=bucket.id in pendingIds
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(selected,role=Role.Checkbox,
+                        onValueChange={pendingIds=if(it) pendingIds+bucket.id else pendingIds-bucket.id}),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(checked=selected,onCheckedChange=null)
+                        Spacer(Modifier.width(8.dp));Text(bucket.name)
+                    }
+                }
+            }},confirmButton={TextButton(onClick={if(ids!=pendingIds)redact();ids=pendingIds;pane=null}){Text("Done")}},
+            dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+        "range" -> AlertDialog(onDismissRequest={pane=null},title={Text("Date Range")},
+            text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
+                val today=LocalDate.now().coerceIn(CALENDAR_FIRST_DAY,CALENDAR_LAST_DAY)
+                TextButton(onClick={applyRange(null,null)}){Text("All time")}
+                TextButton(onClick={applyRange(maxOf(CALENDAR_FIRST_DAY,today.minusDays(29)),today)}){Text("Last 30 days")}
+                TextButton(onClick={applyRange(today.withDayOfYear(1),today.withMonth(12).withDayOfMonth(31))}){Text("This year")}
+                TextButton(onClick={rangeStart=from ?: today;rangeEnd=through ?: today;pane="custom"}){Text("Custom range…")}
+            }},confirmButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+        "custom" -> AlertDialog(onDismissRequest={pane=null},title={Text("Custom Date Range")},
+            text={ Column {
+                TextButton(onClick={datePicker(true)}) { Text("Start: ${dateLabel(rangeStart)}") }
+                TextButton(onClick={datePicker(false)}) { Text("End: ${dateLabel(rangeEnd)}") }
+                Text("Both dates are included.")
+            } },confirmButton={TextButton(onClick={applyRange(rangeStart,rangeEnd)}){Text("Apply")}},
+            dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+        "privacy" -> {
+            var pendingNotes by remember(notes) { mutableStateOf(notes) }
+            var pendingDetails by remember(details) { mutableStateOf(details) }
+            AlertDialog(onDismissRequest={pane=null},title={Text("Privacy & Sensitive Data")},
+                text={Column(Modifier.heightIn(max=310.dp).verticalScroll(rememberScrollState())) {
+                    Text("Files you save can be read by other apps. Turn on only what you want included.")
+                    DataToggle("Include event notes","Export full saved descriptions",pendingNotes,colors,
+                        "calendar-export-include-notes"){pendingNotes=it}
+                    DataToggle("Include locations & links","Export saved places and event URLs",pendingDetails,colors,
+                        "calendar-export-include-details"){pendingDetails=it}
+                }},confirmButton={TextButton(onClick={notes=pendingNotes;details=pendingDetails;pane=null}){Text("Done")}},
+                dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+        }
+        "destination","sync" -> AlertDialog(onDismissRequest={pane=null},
+            title={Text(if(pane=="destination") "Backup Destination" else "System Calendar Sync")},
+            text={Text(if(pane=="destination") "Backups are stored privately on this device. Export a file if you want a separate copy."
+                else "No system calendar is connected. Grapsee does not read or change device-calendar entries.")},
+            confirmButton={TextButton(onClick={pane=null}){Text("Done")}})
+        "backups" -> AlertDialog(onDismissRequest={pane=null},title={Text("Restore from Backup")},
+            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
+                if(backups.isEmpty()) Text("There are no local backups to restore.")
+                backups.forEach { point ->
+                    TextButton(onClick={restoreTarget=point;pane="restore"}) { Text(point.display) }
+                }
+            }},confirmButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+        "restore" -> restoreTarget?.let { point -> AlertDialog(onDismissRequest={pane=null},title={Text("Restore this backup?")},
+            text={Text("${point.display}\n\nThis replaces saved events with the selected backup. Templates and settings stay unchanged.")},
+            confirmButton={TextButton(onClick={pane=null;restoreTarget=null;onRestore(point)}){Text("Restore")}},
+            dismissButton={TextButton(onClick={pane=null;restoreTarget=null}){Text("Cancel")}}) }
+        "clear" -> AlertDialog(onDismissRequest={pane=null;clearText=""},title={Text("Clear All Local Data?")},
+            text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
+                Text("This removes saved events after creating a private safety backup. Templates and settings stay unchanged; backups remain available.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(clearText,{clearText=it.take(10)},singleLine=true,label={Text("Type CLEAR to confirm")},
+                    modifier=Modifier.testTag("calendar-data-clear-text"))
+            }},confirmButton={TextButton(enabled=clearText=="CLEAR",onClick={pane=null;clearText="";onClear()}) {
+                Text("Clear local data",color=if(clearText=="CLEAR") colors.danger else colors.muted)
+            }},dismissButton={TextButton(onClick={pane=null;clearText=""}){Text("Cancel")}})
+        "all" -> AlertDialog(onDismissRequest={pane=null},title={Text("Export all calendar events?")},
+            text={Text("Save ${dataCount(events.size,"event")} as ${if(json) "JSON" else "iCalendar"}. Notes, locations and links are excluded. This does not include settings or backup files.")},
+            confirmButton={TextButton(onClick={pane=null;redact();onExport(CalendarDataSelection(available,json=json))}){Text("Choose where to save")}},
+            dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+    }
+}

@@ -262,7 +262,7 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
     }
 }
 @Composable
-internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit){
+internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit,onLinks:()->Unit,onShortcuts:()->Unit,onData:()->Unit,onOffline:()->Unit){
     val c=libraryColors()
     var choose by remember { mutableStateOf("") }
     val current=state.calendars.firstOrNull{it.id==state.defaultCalendarId}
@@ -295,11 +295,16 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     SettingsItem("Second Alert",state.notice.secondLead?.let {"$it min before"} ?: "None",c,onAlerts)
                     SettingsItem("Device Notifications",if(state.notice.localEnabled)"Local alerts on" else "Off",c,onAlerts,last=true,badge=true)
                 }
+                SettingsGroup("MORE TOOLS",c){
+                    SettingsItem("Location & Video Calls","Preferences",c,onLinks)
+                    SettingsItem("Keyboard & Power Shortcuts","Cheat sheet",c,onShortcuts,last=true)
+                }
                 SettingsGroup("LOCAL DATA & PRIVACY",c){
                     SettingsItem("Local Storage","On device ($capacity)",c,null)
                     SettingsItem("Export All Data (.ics)","$eventCount events",c,onExportAll)
-                    SettingsItem("Backup & Restore","Not configured",c,null)
-                    SettingsItem("Clear Local Cache","Not needed",c,null,last=true)
+                    SettingsItem("Backup & Restore",if(state.autoBackup)"Automatic local" else "Manual local",c,onData)
+                    SettingsItem("Clear Local Cache","Not needed",c,null)
+                    SettingsItem("Local-First & Offline Status","On device",c,onOffline,last=true)
                 }
                 SettingsGroup("ABOUT",c){
                     SettingsItem("Grapsee Calendar","v$version",c,null)

@@ -9,6 +9,7 @@ class Store internal constructor(context: Context, filename: String) {
     constructor(context: Context) : this(context, "calendar-v1.json")
 
     private val file = AtomicFile(File(context.noBackupFilesDir, filename))
+    internal val backups = CalendarLocalBackups(File(context.noBackupFilesDir, "$filename.backups"))
     internal val workspace = CalendarWorkspaceStore(File(context.noBackupFilesDir, "$filename.workspace.json"))
     internal fun storageBytes(): Long = file.baseFile.length() + workspace.storageBytes()
 

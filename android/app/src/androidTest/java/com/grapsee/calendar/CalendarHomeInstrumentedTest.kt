@@ -140,6 +140,45 @@ class CalendarHomeInstrumentedTest {
     }
 
     @Test
+    fun newCalendarToolsReachRealSettingsAndAnUnsavedEditor() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val filename="tools-navigation-${UUID.randomUUID()}.json"
+        val store=Store(ctx,filename)
+        val original=MainActivity.storeProvider
+        try {
+            store.save(emptyList())
+            MainActivity.storeProvider={Store(it,filename)}
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithText("Location & Video Calls",substring=false).performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-links-settings").assertIsDisplayed()
+                compose.onNodeWithText("Done",substring=false).performClick()
+                compose.onNodeWithText("Keyboard & Power Shortcuts",substring=false).performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-shortcuts").assertIsDisplayed()
+                compose.onNodeWithTag("shortcut-quick").performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-quick-add").assertIsDisplayed()
+                compose.onNodeWithTag("quick-add-input").performTextInput("Sample review tomorrow at 1pm")
+                compose.onNodeWithTag("quick-add-preview").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("quick-add-create").performClick()
+                compose.onNodeWithTag("event-form").assertIsDisplayed()
+                compose.onNodeWithTag("event-title").assertTextContains("Sample review")
+                check(store.load().isEmpty())
+                compose.onNodeWithText("Cancel",substring=false).performClick()
+                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithText("Export All Data (.ics)",substring=false).performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-data-management").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-data-back").performClick()
+                compose.onNodeWithText("Local-First & Offline Status",substring=false).performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-offline-status").assertIsDisplayed()
+            }
+        } finally {
+            MainActivity.storeProvider=original
+            AtomicFile(File(ctx.noBackupFilesDir,filename)).delete()
+            AtomicFile(File(ctx.noBackupFilesDir,"$filename.workspace.json")).delete()
+        }
+    }
+
+    @Test
     fun restoredAlertAndWeekControlsKeepTheirRealRoutes() {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val filename="visible-controls-${UUID.randomUUID()}.json"

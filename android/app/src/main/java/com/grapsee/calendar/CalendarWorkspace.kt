@@ -46,6 +46,8 @@ internal data class CalendarWorkspace(
     val defaultCalendarId: String = "general",
     val showWeekNumbers: Boolean = false,
     val notice: NoticePreferences = NoticePreferences(),
+    val links: CalendarLinkPreferences = CalendarLinkPreferences(),
+    val autoBackup: Boolean = false,
 ) {
     fun bucket(id: String) = calendars.firstOrNull { it.id == id } ?: defaultCalendarBuckets.first()
     fun shows(event: Entry): Boolean {
@@ -130,7 +132,11 @@ internal object CalendarWorkspaceCodec {
             .put("templates", JSONArray(next.templates.map(::template))).put("sunday", next.startOnSunday)
             .put("clock24", next.clock24).put("duration", next.defaultDuration).put("theme", next.theme)
             .put("defaultCalendar", next.defaultCalendarId).put("weekNumbers", next.showWeekNumbers)
-            .put("notice", notification(next.notice)).toString()
+            .put("notice", notification(next.notice))
+            .put("autoBackup",next.autoBackup)
+            .put("links",JSONObject().put("video",next.links.videoProvider).put("map",next.links.mapProvider)
+                .put("suggest",next.links.locationSuggestions).put("locationLink",next.links.showLocationLink)
+                .put("venues",JSONArray(next.links.recentVenues))).toString()
     }
     fun decode(raw: String): CalendarWorkspace {
         val json = JSONObject(raw)
@@ -158,11 +164,15 @@ internal object CalendarWorkspaceCodec {
                 n.getJSONArray("mutedCalendars").let { muted -> array(muted, muted::getString).toSet() },
                 travelLead=n.numOrNull("travelLead"), digestMinute=n.numOrNull("digestMinute"))
         } ?: NoticePreferences()
+        val links=json.optJSONObject("links")?.let { item ->
+            CalendarLinkPreferences(item.getString("video"),item.getString("map"),item.getBoolean("suggest"),
+                item.getBoolean("locationLink"),item.optJSONArray("venues")?.let { array(it,it::getString) }.orEmpty())
+        } ?: CalendarLinkPreferences()
         return CalendarWorkspace(
             buckets, sets, data("hidden").let { array(it, it::getString).toSet() }, json.textOrNull("active"), templates,
             json.getBoolean("sunday"), json.getBoolean("clock24"), json.getInt("duration"),
             json.getString("theme"), json.getString("defaultCalendar"),
-            showWeekNumbers=json.optBoolean("weekNumbers",false), notice=notice,
+            showWeekNumbers=json.optBoolean("weekNumbers",false), notice=notice, links=links, autoBackup=json.optBoolean("autoBackup",false),
         ).also(::validate)
     }
     private fun validate(state: CalendarWorkspace) {
@@ -170,6 +180,9 @@ internal object CalendarWorkspaceCodec {
         val focusIds = state.focusSets.map { it.id }.toSet()
         require(defaultCalendarBuckets.all { it.id in ids } && state.calendars.size == ids.size && ids.size <= 100)
         require(state.defaultCalendarId in ids && state.hidden.all { it in ids })
+        require(state.links.videoProvider in setOf("google","zoom","teams","manual"))
+        require(state.links.mapProvider in setOf("system","google","osm"))
+        require(state.links.recentVenues.size<=30 && state.links.recentVenues.all{it.isNotBlank()&&it.length<=240})
         val notice = state.notice
         require(listOfNotNull(notice.firstLead, notice.secondLead).all { it in 0..10080 })
         require(notice.allDayMinute in 0..1439 && notice.snoozeMinutes in 1..120)

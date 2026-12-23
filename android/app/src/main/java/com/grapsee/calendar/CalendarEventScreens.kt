@@ -115,21 +115,6 @@ private fun noticeSummary(prefs: NoticePreferences,event: Entry): String = when 
         if(it==0) "At event time" else "${it}m before"
     }.ifEmpty { "No default alerts" }
 }
-private fun eventOverlaps(draft:Entry,events:List<Entry>):Boolean {
-    val device=ZoneId.systemDefault()
-    fun period(item:Entry): Pair<java.time.Instant,java.time.Instant>? {
-        val start=item.start?:return null
-        val end=item.end?:return null
-        if(item.zoneId!=null) return lockedEventInterval(item)
-        return item.day.atStartOfDay().plusMinutes(start.toLong()).atZone(device).toInstant() to
-            item.day.atStartOfDay().plusMinutes(end.toLong()).atZone(device).toInstant()
-    }
-    val range=period(draft)?:return false
-    return occurrencesBetween(events.filterNot{it.id==draft.id},draft.day.minusDays(2),draft.day.plusDays(2)).any { saved ->
-        period(saved)?.let { it.first<range.second && range.first<it.second }==true
-    }
-}
-
 private enum class EventMark { BACK, EDIT, EXPORT, PROFILE, CALENDAR, PIN, NOTES, REPEAT, BELL, PLUS, CHEVRON, FORWARD }
 @Composable
 private fun EventIcon(mark: EventMark, color: Color, modifier: Modifier = Modifier) {
@@ -303,6 +288,7 @@ internal fun CalendarEventDetail(
     val paper = if (calendarDarkTheme()) eventDark else eventLight
     val context = LocalContext.current
     var linkError by rememberSaveable(event.id) { mutableStateOf(false) }
+    var mapError by rememberSaveable(event.id) { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     EventScreenFrame(paper, "event-detail") { compact ->
         Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(start = 9.dp, end = 9.5.dp),
@@ -346,7 +332,15 @@ internal fun CalendarEventDetail(
                         paper, muted = true, size = 11)
                 }
                 if (event.location.isNotBlank() || event.url.isNotBlank()) PaperSection(paper, EventMark.PIN, if (compact) 0.dp else 71.dp) {
-                    if (event.location.isNotBlank()) PaperText(event.location, paper, strong = true, size = 13)
+                    val mapPrefs=LocalCalendarWorkspace.current.links
+                    if (event.location.isNotBlank()) {
+                        val link=mapPrefs.showLocationLink
+                        PaperText(event.location, paper, strong = true, size = 13,
+                            modifier=if(link)Modifier.clickable(role=Role.Button,onClickLabel="Open location in maps"){
+                                mapError=!openCalendarLocation(context,mapPrefs,event.location)
+                            } else Modifier)
+                        if(link && mapError) PaperText("No maps app could open this location.",paper,muted=true,size=11)
+                    }
                     if (event.url.isNotBlank()) {
                         val uri = Uri.parse(event.url)
                         val openable = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
@@ -489,7 +483,7 @@ internal fun CalendarEventForm(
                 location = location.trim(), url = url.trim(), calendarId = calendarId,
                 zoneId=if(allDay)null else zone, repeat=repeatRule).validate()
         }.onSuccess { draft ->
-            conflict = prefs.notice.conflictWarning && eventOverlaps(draft,scheduled)
+            conflict = prefs.notice.conflictWarning && calendarConflicts(draft,scheduled).isNotEmpty()
             if(conflict || event?.repeat!=null) pending=draft else onSave(draft)
         }.onFailure { issue = it.message ?: "Check the event details." }
     }
@@ -508,7 +502,24 @@ internal fun CalendarEventForm(
         })
     }
     pending?.let { draft ->
-        AlertDialog(onDismissRequest={pending=null},title={Text(if(conflict)"Events overlap" else "Save changes to the series?")},
+        if(conflict) {
+            fun finishResolution(next:Entry) {
+                conflict=false
+                if(event?.repeat!=null)pending=next else {pending=null;onSave(next)}
+            }
+            CalendarConflictScreen(draft,scheduled,onClose={pending=null},onSettings=onSettings,
+                onMove={ at ->
+                    val duration=(draft.end?:0)-(draft.start?:0)
+                    runCatching { draft.copy(start=at,end=at+duration).validate() }.onSuccess{ moved ->
+                        if(calendarConflicts(moved,scheduled).isEmpty())finishResolution(moved)
+                        else {pending=null;issue="That time now overlaps. Choose another time."}
+                    }.onFailure{pending=null;issue=it.message?:"Choose another time."}
+                },
+                onFind={pending=null;sheet="starts"},
+                onKeep={finishResolution(draft)})
+            return
+        }
+        AlertDialog(onDismissRequest={pending=null},title={Text("Save changes to the series?")},
             text={Text(when {
                 conflict && event?.repeat!=null -> "This date overlaps another event. Saving changes all occurrences in the series."
                 conflict -> "This event overlaps another on this date. Save both anyway?"
@@ -598,6 +609,17 @@ internal fun CalendarEventForm(
                         fontSize = 12.sp, lineHeight = 15.sp, color = paper.muted)
                 }
                 if (url.isNotBlank() && !options) PaperText(url, paper, muted = true, size = 11)
+                if(prefs.links.locationSuggestions && location.isNotBlank()) {
+                    val venues=(prefs.links.recentVenues+scheduled.map{it.location}).asSequence()
+                        .filter{it.isNotBlank()&&!it.equals(location,true)&&it.contains(location,true)}
+                        .distinct().take(3).toList()
+                    if(venues.isNotEmpty()) Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        venues.forEach{ venue ->
+                            PaperText(venue,paper,muted=true,size=11,
+                                modifier=Modifier.clickable(enabled=!busy,role=Role.Button){location=venue;issue=null}.padding(vertical=5.dp))
+                        }
+                    }
+                }
             }
             PaperSection(paper, EventMark.REPEAT, if (compact) 0.dp else 55.dp) {
                 Row(Modifier.fillMaxWidth().heightIn(min=37.dp).clickable(enabled=!busy,role=Role.Button){sheet="repeat"}

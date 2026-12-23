@@ -18,12 +18,12 @@ internal object CalendarExport {
 
     fun bytes(
         event: Entry, includeNotes: Boolean = false, exportedAt: Instant = Instant.now(),
-    ): ByteArray = bytesFor(listOf(event), includeNotes, exportedAt)
+    ): ByteArray = bytesFor(listOf(event), includeNotes, false, exportedAt)
 
-    fun calendar(events: List<Entry>, includeNotes: Boolean = false): ByteArray =
-        bytesFor(events, includeNotes, Instant.now())
+    fun calendar(events: List<Entry>, includeNotes: Boolean = false, includeDetails:Boolean=false): ByteArray =
+        bytesFor(events, includeNotes, includeDetails, Instant.now())
 
-    private fun bytesFor(events: List<Entry>, includeNotes: Boolean, exportedAt: Instant): ByteArray {
+    private fun bytesFor(events: List<Entry>, includeNotes: Boolean, includeDetails:Boolean, exportedAt: Instant): ByteArray {
         require(events.isNotEmpty()) { "No saved events." }
         require(events.map { it.id }.distinct().size == events.size) { "Duplicate event identifier." }
         val saved = events.sortedWith(Entry.order)
@@ -37,12 +37,12 @@ internal object CalendarExport {
             zones.forEach { (zone, entries) ->
                 zoneLines(calendarZone(zone), entries.minOf { it.day }).forEach { appendFolded(it) }
             }
-            saved.forEach { event -> eventLines(event, includeNotes, exportedAt).forEach { appendFolded(it) } }
+            saved.forEach { event -> eventLines(event, includeNotes, includeDetails, exportedAt).forEach { appendFolded(it) } }
             append("END:VCALENDAR\r\n")
         }.encodeToByteArray()
     }
 
-    private fun eventLines(e: Entry, includeNotes: Boolean, exportedAt: Instant): List<String> = buildList {
+    private fun eventLines(e: Entry, includeNotes: Boolean, includeDetails:Boolean, exportedAt: Instant): List<String> = buildList {
         val uuid = UUID.fromString(e.id).toString()
         require(uuid.equals(e.id, ignoreCase = true)) { "Invalid event identifier." }
         val day = date.format(e.day)
@@ -75,6 +75,8 @@ internal object CalendarExport {
         e.repeat?.let { add("RRULE:" + recurrence(e, it)) }
         add("SUMMARY:" + escape(e.title))
         if (includeNotes && e.notes.isNotEmpty()) add("DESCRIPTION:" + escape(e.notes))
+        if(includeDetails && e.location.isNotEmpty()) add("LOCATION:" + escape(e.location))
+        if(includeDetails && e.url.isNotEmpty()) add("URL:" + e.url)
         add("END:VEVENT")
     }
 

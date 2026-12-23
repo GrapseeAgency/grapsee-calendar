@@ -97,6 +97,7 @@ private fun CalendarScreen(
     val settingsWrites = remember { Mutex() }
     val noticeWrites = remember { Mutex() }
     var committedNotice by remember { mutableStateOf<NoticePreferences?>(null) }
+    var committedAutoBackup by remember { mutableStateOf(false) }
     var data by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var workspace by remember { mutableStateOf(fallbackWorkspace) }
     var workspaceReady by remember { mutableStateOf(false) }
@@ -133,6 +134,14 @@ private fun CalendarScreen(
     var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var includeNotes by rememberSaveable { mutableStateOf(false) }
     var exportSnapshot by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var jsonSnapshot by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var backupPoints by remember { mutableStateOf<List<CalendarBackupPoint>>(emptyList()) }
+    var importPreview by remember { mutableStateOf<List<Entry>?>(null) }
+    var shortcutRequest by rememberSaveable { mutableStateOf<String?>(null) }
+    var eventShortcut by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickOpen by rememberSaveable { mutableStateOf(false) }
+    var quickSeedWire by rememberSaveable { mutableStateOf<String?>(null) }
+    val quickSeed=remember(quickSeedWire){quickSeedWire?.let { runCatching { Codec.decode(it).singleOrNull() }.getOrNull() }}
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -148,6 +157,8 @@ private fun CalendarScreen(
         workspace = prefs.getOrDefault(fallbackWorkspace)
         workspaceReady = prefs.isSuccess
         committedNotice = prefs.getOrNull()?.notice
+        committedAutoBackup=prefs.getOrNull()?.autoBackup == true
+        backupPoints=withContext(Dispatchers.IO){runCatching { store.backups.list() }.getOrDefault(emptyList())}
         runCatching { withContext(Dispatchers.IO) { loadEvents(store) } }
             .onSuccess {
                 data = it
@@ -168,6 +179,13 @@ private fun CalendarScreen(
             }
         }
     }
+    LaunchedEffect(ready,committedAutoBackup,today,data) {
+        if(ready && committedAutoBackup) {
+            backupPoints=withContext(Dispatchers.IO) {
+                runCatching { store.backups.ensureToday(data);store.backups.list() }.getOrDefault(backupPoints)
+            }
+        }
+    }
     val searchEvents by remember(data,today) { derivedStateOf {
         val from=today.minusYears(1)
         val to=today.plusYears(1)
@@ -184,6 +202,7 @@ private fun CalendarScreen(
         if (!ready || busy) return
         stateHolder.removeState("editor")
         editorId = null
+        quickSeedWire=null
         draftId = UUID.randomUUID().toString()
         draftDayKey = target.toString()
         draftMinute = minute?.coerceIn(0, 1438)
@@ -197,6 +216,7 @@ private fun CalendarScreen(
     fun edit(event: Entry) {
         stateHolder.removeState("editor")
         editorId = event.id
+        quickSeedWire=null
         draftId = event.id
         draftDayKey = event.day.toString()
         draftTemplate = null
@@ -214,13 +234,32 @@ private fun CalendarScreen(
         workspace = next
         scope.launch {
             runCatching { settingsWrites.withLock { withContext(Dispatchers.IO) { store.workspace.save(next) } } }
-                .onSuccess { committedNotice = next.notice }
+                .onSuccess { committedNotice = next.notice;committedAutoBackup=next.autoBackup }
                 .onFailure {
                     if (workspace == next) workspace = before
                     error = it.message?.takeIf(String::isNotBlank) ?: "Could not save these settings."
                 }
         }
     }
+    fun startQuickDraft(draft:Entry) {
+        if(!ready||busy)return
+        newDraft(draft.day,draft.start,draft.title)
+        val seed=draft.copy(id=draftId)
+        quickSeedWire=Codec.encode(listOf(seed))
+        quickOpen=false
+    }
+    fun handleShortcut(command:String) {
+        when(command) {
+            "quick" -> {if(ready&&!busy){home();quickOpen=true}}
+            "guide" -> if(current!="shortcuts")push("shortcuts")
+            "new" -> {home();newDraft(day)}
+            "search" -> {home();push("search")}
+            "calendars","focus" -> {home();push("calendars")}
+            "edit","delete","duplicate","all-day" -> {home();eventShortcut=command}
+            else -> {home();shortcutRequest=command}
+        }
+    }
+
     fun applyTemplate(template: CalendarTemplate) {
         val inEditor = current == "templates" && routes.size >= 2 && routes[routes.lastIndex - 1] == "editor"
         if (inEditor) {
@@ -281,6 +320,77 @@ private fun CalendarScreen(
         exportSnapshot = null
         acceptExport(uri, snapshot)
     }
+    val jsonPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val snapshot=jsonSnapshot
+        jsonSnapshot=null
+        acceptExport(uri,snapshot)
+    }
+    val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri!=null && uri.scheme=="content" && ready && !busy) {
+            busy=true
+            scope.launch {
+                val result=withContext(Dispatchers.IO){runCatching {
+                    val stream=requireNotNull(ctx.contentResolver.openInputStream(uri)){"Could not read the selected file."}
+                    stream.use { importCalendarIcs(it.readCalendarFile()) }
+                }}
+                busy=false
+                result.onSuccess { importPreview=it }
+                    .onFailure { error=if(it is IllegalArgumentException)it.message.orEmpty().take(140).ifBlank{"This calendar file is unsupported."}
+                        else "Could not read that calendar file. Your events are unchanged." }
+            }
+        }
+    }
+    fun exportData(selection:CalendarDataSelection) {
+        if(exportWriting||busy)return
+        busy=true
+        val saved=data
+        scope.launch {
+            val result=withContext(Dispatchers.IO) { runCatching { makeCalendarFile(saved,selection) } }
+            busy=false
+            result.onSuccess { bytes ->
+                try {
+                    if(selection.json) { jsonSnapshot=bytes;jsonPicker.launch("Grapsee-Calendar.json") }
+                    else { exportSnapshot=bytes;picker.launch("Grapsee-Calendar.ics") }
+                } catch (_: ActivityNotFoundException) {
+                    jsonSnapshot=null;exportSnapshot=null;error="No file picker is available."
+                }
+            }.onFailure { error=it.message?.take(120) ?: "Could not prepare the selected events." }
+        }
+    }
+    fun doBackup() {
+        if(!ready||busy)return
+        busy=true
+        val before=data
+        scope.launch {
+            val r=withContext(Dispatchers.IO){runCatching { store.backups.save(before);store.backups.list() }}
+            busy=false
+            r.onSuccess{backupPoints=it;Toast.makeText(ctx,"Private event backup saved.",Toast.LENGTH_SHORT).show()}
+                .onFailure{error="Could not save the private backup. No events were changed."}
+        }
+    }
+    fun replaceFromBackup(point:CalendarBackupPoint?) {
+        if(!ready||busy)return
+        val before=data
+        busy=true
+        scope.launch {
+            val r=withContext(Dispatchers.IO){runCatching {
+                val keep=if(point==null)emptyList() else store.backups.restore(point)
+                // The safety copy must succeed before replacing current saved events.
+                if(before.isNotEmpty())store.backups.save(before)
+                store.save(keep)
+                keep to store.backups.list()
+            }}
+            busy=false
+            r.onSuccess { pair -> data=pair.first;backupPoints=pair.second
+                Toast.makeText(ctx,if(point==null)"Saved events cleared; private copy kept." else "Saved events restored.",Toast.LENGTH_LONG).show() }
+                .onFailure { error="Could not change saved events. Calendar did not reset the workspace." }
+        }
+    }
+    fun integrityLabel():String = runCatching {
+        val body=store.load()
+        val settings=store.workspace.load(fallbackWorkspace)
+        "Pass · ${body.size} events, ${settings.templates.size} templates"
+    }.getOrElse { "Could not verify the local files. Nothing changed." }
     fun requestExport(id: String) {
         if (exportWriting) return
         includeNotes = false
@@ -306,6 +416,7 @@ private fun CalendarScreen(
                         onCalendars = { push("calendars") },
                         onSettings = { push("settings") },
                         onShowWeekNumbers = { updateWorkspace(workspace.copy(showWeekNumbers=it)) },
+                        externalShortcut=shortcutRequest,onShortcutHandled={shortcutRequest=null},onAppShortcut=::handleShortcut,
                     )
                     "search" -> CalendarSearchScreen(
                         searchEvents, workspace.calendars, today, "", ::back, ::showDetail,
@@ -322,9 +433,20 @@ private fun CalendarScreen(
                     )
                     "settings" -> CalendarSettingsScreen(
                         workspace, data.size, store.storageBytes(), ::updateWorkspace, ::back,
-                        { if (data.isEmpty()) error = "There are no saved events to export." else requestExport("all") },
-                        { newDraft(day) }, { push("alerts") },
+                        { push("data") }, { newDraft(day) }, { push("alerts") },
+                        {push("links")},{push("shortcuts")},{push("data")},{push("offline")},
                     )
+                    "links" -> CalendarLinksScreen(workspace.links,data,
+                        onSave={updateWorkspace(workspace.copy(links=it));back()},onBack=::back,
+                        onQuickAdd={handleShortcut("quick")},onAlerts={push("alerts")})
+                    "shortcuts" -> CalendarKeyboardGuide(::back,{push("settings")},::handleShortcut,{handleShortcut("quick")})
+                    "offline" -> CalendarOfflineScreen(workspace,data,store.storageBytes(),::integrityLabel,{push("data")},::back)
+                    "data" -> CalendarDataScreen(workspace,data,store.storageBytes(),backupPoints,::back,
+                        onExport=::exportData,onBackup=::doBackup,onRestore={replaceFromBackup(it)},
+                        onImport={if(ready&&!busy)runCatching{importPicker.launch(arrayOf("text/calendar","text/plain","application/octet-stream"))}
+                            .onFailure{error="No compatible file picker is available."}},
+                        onClear={replaceFromBackup(null)},onOffline={push("offline")},
+                        onAutoBackup={if(!busy)updateWorkspace(workspace.copy(autoBackup=it))})
                     "alerts" -> CalendarAlertSettingsScreen(workspace,
                         onSave={ updateWorkspace(workspace.copy(notice=it)); back() },
                         onBack=::back, onQuickAdd={ newDraft(day) }, allowDelivery=allowNotices)
@@ -347,7 +469,7 @@ private fun CalendarScreen(
                         val copied = data.firstOrNull { it.id == duplicateOf }
                         val start = draftMinute
                         val seed = template?.draft(targetDay, saved?.id ?: draftId)?.copy(
-                            zoneId=templateZone, repeat=decodeEditorRepeat(templateRepeat)) ?: saved
+                            zoneId=templateZone, repeat=decodeEditorRepeat(templateRepeat)) ?: quickSeed ?: saved
                             ?: copied?.copy(id = draftId, day=targetDay, title = (copied.title.take(153) + " copy"),
                                 repeat=if(copied.day==targetDay) copied.repeat else null)
                             ?: Entry(draftId, draftText, targetDay, start,
@@ -370,6 +492,45 @@ private fun CalendarScreen(
                         )
                     }
                 }
+            }
+
+            if(quickOpen) CalendarQuickAddPanel(today,day,workspace,onCancel={quickOpen=false},onCreate=::startQuickDraft)
+            eventShortcut?.let { action ->
+                val options=remember(data,day){occurrencesBetween(data,day,day)}
+                AlertDialog(onDismissRequest={eventShortcut=null},title={Text("Choose an event")},
+                    text={Column(Modifier.heightIn(max=340.dp).verticalScroll(rememberScrollState())) {
+                        if(options.isEmpty())Text("No events on the selected day.")
+                        options.forEach { displayed ->
+                            TextButton(onClick={
+                                eventShortcut=null
+                                val source=data.firstOrNull{it.id==displayed.id}
+                                if(source!=null) when(action){
+                                    "edit" -> edit(source)
+                                    "delete" -> {showDetail(displayed);removing=source.id}
+                                    "duplicate" -> newDraft(displayed.day,copy=source)
+                                    "all-day" -> {
+                                        edit(source)
+                                        quickSeedWire=Codec.encode(listOf(
+                                            if(source.start==null)source.copy(start=540,end=540+workspace.defaultDuration)
+                                            else source.copy(start=null,end=null,zoneId=null)
+                                        ))
+                                    }
+                                }
+                            }){Text(displayed.title)}
+                        }
+                    }},confirmButton={TextButton(onClick={eventShortcut=null}){Text("Cancel")}})
+            }
+            importPreview?.let { list ->
+                val existing=data.map{it.id.lowercase(java.util.Locale.ROOT)}.toHashSet()
+                val bucket=workspace.bucket(workspace.defaultCalendarId)
+                val incoming=list.filter{it.id.lowercase(java.util.Locale.ROOT) !in existing}
+                    .map{it.copy(category=bucket.category,calendarId=bucket.id)}
+                AlertDialog(onDismissRequest={importPreview=null},title={Text("Import calendar events?")},
+                    text={Text("${incoming.size} new events into ${bucket.name}. ${list.size-incoming.size} existing identifiers will be skipped. Calendar will not import invitations, alarms or accounts.")},
+                    confirmButton={TextButton(enabled=incoming.isNotEmpty()&&!busy,onClick={
+                        persist(data+incoming) {importPreview=null}
+                    }){Text("Import ${incoming.size} events")}},
+                    dismissButton={TextButton(onClick={importPreview=null}){Text("Cancel")}})
             }
 
             pendingTemplate?.let { id ->

@@ -52,6 +52,17 @@ class CalendarWorkspaceTest {
         assertEquals(NoticePreferences(),restored.notice)
     }
 
+    @Test fun mapVideoAndBackupPreferencesRoundTripWithoutChangingLegacyDefaults() {
+        val prefs=CalendarWorkspace(links=CalendarLinkPreferences("manual","osm",false,false,listOf("Sample meeting room")),
+            autoBackup=true)
+        val encoded=CalendarWorkspaceCodec.encode(prefs)
+        assertEquals(prefs,CalendarWorkspaceCodec.decode(encoded))
+        val legacy=org.json.JSONObject(encoded).apply { remove("links");remove("autoBackup") }
+        val restored=CalendarWorkspaceCodec.decode(legacy.toString())
+        assertEquals(CalendarLinkPreferences(),restored.links)
+        assertFalse(restored.autoBackup)
+    }
+
     @Test fun exportAllUsesOneCalendarAndDoesNotIncludeNotesByDefault() {
         val next = event.copy(id = "daa67fb8-d9bd-490f-8d52-53f04d479b28", title = "Second event")
         val exported = CalendarExport.calendar(listOf(event, next)).decodeToString()

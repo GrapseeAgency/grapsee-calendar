@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +29,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -182,6 +186,9 @@ internal fun CalendarHome(
     onCalendars: () -> Unit,
     onSettings: () -> Unit,
     onShowWeekNumbers: (Boolean) -> Unit = {},
+    externalShortcut: String? = null,
+    onShortcutHandled: () -> Unit = {},
+    onAppShortcut: (String) -> Unit = {},
 ) {
     val prefs = LocalCalendarWorkspace.current
     val colors = if (calendarDarkTheme()) darkHome else lightHome
@@ -223,6 +230,21 @@ internal fun CalendarHome(
     LaunchedEffect(day, mode) { listState.scrollToItem(0) }
     val previous = moveBy(day, mode, -1)
     val next = moveBy(day, mode, 1)
+    val keyFocus=remember{FocusRequester()}
+    fun applyShortcut(cmd:String) {
+        when {
+            cmd=="today" -> {onToday();rewindActiveView()}
+            cmd=="next" -> if(next.supported())onChooseDay(next)
+            cmd=="previous" -> if(previous.supported())onChooseDay(previous)
+            cmd=="jump" -> showJump=true
+            cmd.startsWith("view-") -> cmd.substringAfter('-').toIntOrNull()?.let{i ->
+                CalendarMode.entries.getOrNull(i-1)?.let{mode=it;rewindActiveView()}
+            }
+            else -> onAppShortcut(cmd)
+        }
+    }
+    LaunchedEffect(externalShortcut){ if(externalShortcut!=null){applyShortcut(externalShortcut);onShortcutHandled()} }
+    LaunchedEffect(Unit){keyFocus.requestFocus()}
     if(showJump) CalendarJumpPanel(day,today,if(mode==CalendarMode.MONTH) "Month Home" else mode.label,
         onClose = { showJump=false }, onGo = {
             onChooseDay(it)
@@ -231,7 +253,8 @@ internal fun CalendarHome(
         })
     ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing = 0.sp)) {
         Column(
-            Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing),
+            Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing)
+                .focusRequester(keyFocus).onPreviewKeyEvent { key -> key.calendarShortcut()?.let{applyShortcut(it);true}?:false }.focusable(),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = horizontalInset, end = 8.dp, top = 9.dp),
