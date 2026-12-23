@@ -45,16 +45,16 @@ import java.util.Locale
 import kotlin.math.abs
 
 private data class TimelineColors(val paper: Color, val header: Color, val line: Color,
-    val ink: Color, val secondary: Color, val blue: Color, val now: Color)
+    val ink: Color, val secondary: Color, val blue: Color, val now: Color, val today: Color, val onToday: Color)
 
 private data class CardColors(val fill: Color, val border: Color, val stripe: Color, val label: Color,
     val pill: Color)
 
 private val dayDescription = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu")
-private val warmTimeline = TimelineColors(Color(0xfffaf9f4), Color(0xfff8f5ef), Color(0xffdfdbd3),
-    Color(0xff151614), Color(0xff565550), Color(0xff3162cf), Color(0xffc23c46))
-private val nightTimeline = TimelineColors(Color(0xff17191d), Color(0xff202227), Color(0xff3c3e45),
-    Color(0xfff2f1ec), Color(0xffc5c4bd), Color(0xff416de0), Color(0xffff828d))
+@Composable private fun timelineColors(): TimelineColors {
+    val c=calendarSurfaceColors()
+    return TimelineColors(c.page,c.agenda,c.border,c.ink,c.secondary,c.accent,c.error,c.primary,c.onPrimary)
+}
 
 @Composable private fun tint(category: EventCategory, dark: Boolean): CardColors {
     calendarAlternativeTones(category)?.let { return CardColors(it.fill,it.border,it.accent,it.label,it.pill) }
@@ -142,7 +142,7 @@ internal fun CalendarTimeline(
     val clock24=LocalCalendarWorkspace.current.clock24
     val eventScale=calendarEventScale()
     val includesLocked=events.any { it.zoneId!=null }
-    val colors = if (dark) nightTimeline else warmTimeline
+    val colors = timelineColors()
     val locale = Locale.getDefault()
     val singleDay = dates.size == 1
     val week = dates.size == 7
@@ -362,9 +362,9 @@ private fun TimelineDayHeader(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isToday) {
-                    Box(Modifier.size(21.dp).background(colors.blue, CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(21.dp).background(colors.today, CircleShape), contentAlignment = Alignment.Center) {
                         Text(date.dayOfMonth.toString(), fontSize = 11.5.sp, lineHeight = 15.sp,
-                            fontWeight = FontWeight.SemiBold, color = Color.White)
+                            fontWeight = FontWeight.SemiBold, color = colors.onToday)
                     }
                     if (!week) {
                         Spacer(Modifier.width(4.dp))

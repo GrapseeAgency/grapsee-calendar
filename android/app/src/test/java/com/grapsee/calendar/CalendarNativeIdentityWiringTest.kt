@@ -34,6 +34,9 @@ class CalendarNativeIdentityWiringTest {
         assertFalse(gate.didForward(pending.requestId))
         assertTrue(gate.forward(ok, 120))
         assertTrue(gate.didForward(pending.requestId))
+        assertTrue(gate.matchesForwardedCode(pending.requestId,"gsc_fictional.authorized-value"))
+        assertFalse(gate.matchesForwardedCode(pending.requestId,"different-fictional-code"))
+        assertFalse(gate.matchesForwardedCode("unrelated","gsc_fictional.authorized-value"))
         assertFalse(gate.didForward("other fictional request"))
         assertFalse(gate.forward(ok, 120))
         gate.clear("unrelated request")
@@ -73,6 +76,7 @@ class CalendarNativeIdentityWiringTest {
         assertFalse(gate.forward(denial.replace("access_denied", "wrong-"), 120))
         assertTrue(gate.forward(denial, 120))
         assertTrue(gate.didForward(pending.requestId))
+        assertFalse(gate.matchesForwardedCode(pending.requestId,"gsc_fictional.authorized-value"))
         assertFalse(gate.forward(ok, 120))
     }
 }

@@ -57,18 +57,12 @@ private data class DataColors(
     val text: Color, val muted: Color, val accent: Color, val blueFill: Color,
     val danger: Color, val chip: Color,
 )
-private val dataLight = DataColors(
-    Color(0xfffcfbf7), Color(0xfff8f5f0), Color(0xfffcfbf6), Color(0xffdcd7ce),
-    Color(0xff171814), Color(0xff555247), Color(0xff2854a0), Color(0xffe1e8f8),
-    Color(0xff963939), Color(0xffece6df),
-)
-private val dataDark = DataColors(
-    Color(0xff17191d), Color(0xff1d1f24), Color(0xff27292f), Color(0xff494b52),
-    Color(0xfff3f1ed), Color(0xffc4c1b7), Color(0xffa9c5ff), Color(0xff293d61),
-    Color(0xffffacac), Color(0xff34363c),
-)
+@Composable private fun dataColors():DataColors {
+    val c=calendarSurfaceColors()
+    return DataColors(c.page,c.agenda,c.card,c.border,c.ink,c.secondary,c.accent,c.todaySurface,c.error,c.segment)
+}
 private val dataCard = RoundedCornerShape(10.dp)
-private val downloadBlue = Color(0xff2d63d9)
+private val downloadBlue:Color @Composable get() = calendarSurfaceColors().primary
 private val dataInset = 13.5.dp
 private val dataRule = .65.dp
 private val dataRowHeight = 28.15.dp
@@ -178,9 +172,9 @@ private fun DataToggle(label: String, detail: String, checked: Boolean, colors: 
         }
         Spacer(Modifier.width(8.dp))
         Box(Modifier.size(37.5.dp,23.dp).clip(CircleShape)
-            .background(if(checked) downloadBlue else colors.stroke).padding(2.dp)) {
+            .background(if(checked) downloadBlue else calendarSurfaceColors().switchOff).padding(2.dp)) {
             Box(Modifier.align(if(checked) Alignment.CenterEnd else Alignment.CenterStart)
-                .size(19.dp).shadow(1.dp,CircleShape).background(Color.White,CircleShape))
+                .size(19.dp).shadow(1.dp,CircleShape).background(if(checked)calendarSurfaceColors().onPrimary else calendarSurfaceColors().card,CircleShape))
         }
     }
 }
@@ -215,7 +209,7 @@ internal fun CalendarDataScreen(
     onRestore: (CalendarBackupPoint) -> Unit, onImport: () -> Unit, onClear: () -> Unit,
     onOffline: () -> Unit, onAutoBackup: (Boolean) -> Unit,
 ) {
-    val colors = if(calendarDarkTheme()) dataDark else dataLight
+    val colors = dataColors()
     val available = remember(workspace.calendars) { workspace.calendars.map { it.id }.toSet() }
     var ids by remember(available) { mutableStateOf(available) }
     var pendingIds by remember { mutableStateOf<Set<String>>(emptySet()) }

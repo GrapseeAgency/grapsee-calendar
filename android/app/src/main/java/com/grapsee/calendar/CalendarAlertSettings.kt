@@ -70,14 +70,15 @@ private val noticeDraftSaver = listSaver<NoticePreferences,Any>(
 )
 
 private data class AlertPalette(val bg:Color,val header:Color,val card:Color,val border:Color,val text:Color,val secondary:Color,val accent:Color,val switchOff:Color,val field:Color)
-@Composable private fun alertPalette():AlertPalette = if(calendarDarkTheme())
-    AlertPalette(Color(0xff17191d),Color(0xff22252b),Color(0xff25282e),Color(0xff454850),Color(0xfff4f2ed),Color(0xffcbc8c1),Color(0xff92b4ff),Color(0xff62666c),Color(0xff272a30))
-    else AlertPalette(Color(0xfff8f5f0),Color(0xfffbfaf6),Color(0xfffcfbf7),Color(0xffd8d4cb),Color(0xff121310),Color(0xff595750),Color(0xff2b62cf),Color(0xffc9c5bf),Color.White)
+@Composable private fun alertPalette():AlertPalette {
+    val c=calendarSurfaceColors()
+    return AlertPalette(c.page,c.agenda,c.card,c.border,c.ink,c.secondary,c.accent,c.switchOff,c.addField)
+}
 private val alertShape=RoundedCornerShape(10.dp)
-private fun categoryNoticeColor(category: EventCategory) = when(category){
+@Composable private fun categoryNoticeColor(category: EventCategory) = calendarCategoryAccent(category,when(category){
     EventCategory.WORK->Color(0xff3468cc);EventCategory.PERSONAL->Color(0xff4aa76d)
     EventCategory.FOCUS->Color(0xff914ab9);else->Color(0xff92928d)
-}
+})
 
 @Composable private fun AlertIcon(kind:String,color:Color,modifier:Modifier=Modifier.size(16.dp)){
     Canvas(modifier){
@@ -93,9 +94,9 @@ private fun categoryNoticeColor(category: EventCategory) = when(category){
 }
 @Composable private fun AlertSwitch(checked:Boolean,p:AlertPalette){
     Box(Modifier.width(37.dp).height(22.dp).clip(CircleShape)
-        .background(if(checked) p.accent else p.switchOff),
+        .background(if(checked) calendarSurfaceColors().primary else p.switchOff),
         contentAlignment=if(checked)Alignment.CenterEnd else Alignment.CenterStart){
-        Box(Modifier.padding(2.dp).size(18.dp).background(Color.White,CircleShape))
+        Box(Modifier.padding(2.dp).size(18.dp).background(if(checked)calendarSurfaceColors().onPrimary else calendarSurfaceColors().card,CircleShape))
     }
 }
 @Composable private fun AlertRow(label:String,p:AlertPalette,value:String?=null,caption:String?=null,check:Boolean?=null,
@@ -259,8 +260,8 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
                 }
                 Text("Local notifications only. Android may delay delivery. Calendar prepares the next 120 event reminders within a year, plus your daily digest if enabled. Reopen after a restart.",fontSize=11.sp,lineHeight=15.sp,color=p.secondary)
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(horizontal=14.dp,vertical=12.dp).size(40.dp).shadow(4.dp,CircleShape).clip(CircleShape).background(Color(0xff326add))
-                .clickable { if(draft==workspace.notice)onQuickAdd() else option="quick" }.semantics{contentDescription="New event"},contentAlignment=Alignment.Center){AlertIcon("plus",Color.White,Modifier.size(19.dp))}
+            Box(Modifier.align(Alignment.BottomEnd).padding(horizontal=14.dp,vertical=12.dp).size(40.dp).shadow(4.dp,CircleShape).clip(CircleShape).background(calendarSurfaceColors().primary)
+                .clickable { if(draft==workspace.notice)onQuickAdd() else option="quick" }.semantics{contentDescription="New event"},contentAlignment=Alignment.Center){AlertIcon("plus",calendarSurfaceColors().onPrimary,Modifier.size(19.dp))}
         }
         HorizontalDivider(thickness=.65.dp,color=p.border)
         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=7.dp).shadow(1.dp,alertShape).clip(alertShape).background(p.field).border(.65.dp,p.border,alertShape)

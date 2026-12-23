@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import kotlin.math.cos
 import kotlin.math.sin
@@ -67,9 +68,11 @@ internal fun openCalendarLocation(context:Context,prefs:CalendarLinkPreferences,
 }
 
 private data class ConnectivityPalette(val page:Color,val paper:Color,val card:Color,val line:Color,val ink:Color,val secondary:Color,val blue:Color,val tint:Color,val field:Color,val good:Color,val green:Color,val warm:Color,val warmLine:Color)
-@Composable private fun connectivityPalette()=if(calendarDarkTheme())
-    ConnectivityPalette(Color(0xff17191d),Color(0xff22252b),Color(0xff25282e),Color(0xff44474d),Color(0xfff4f2ec),Color(0xffc7c4bb),Color(0xffa5c2ff),Color(0xff293e61),Color(0xff272a30),Color(0xff284638),Color(0xff97caa2),Color(0xff39352c),Color(0xff6a6046))
-else ConnectivityPalette(Color(0xfffaf7f2),Color(0xfffcfbf7),Color(0xfffcfbf7),Color(0xffd8d4cb),Color(0xff10120f),Color(0xff595750),Color(0xff285acc),Color(0xffe3e9f9),Color.White,Color(0xffe1eee4),Color(0xff4e9e71),Color(0xfffff7ea),Color(0xffdacaa5))
+@Composable private fun connectivityPalette():ConnectivityPalette {
+    val c=calendarSurfaceColors()
+    return ConnectivityPalette(c.page,c.agenda,c.card,c.border,c.ink,c.secondary,c.accent,c.todaySurface,c.addField,
+        c.success.copy(alpha=.16f).compositeOver(c.card),c.success,c.card,c.border)
+}
 private val connectShape=RoundedCornerShape(10.dp)
 /** Opens only the explicitly selected provider page, without event metadata or account access. */
 private fun openVideoProvider(context:Context,provider:String):Boolean {
@@ -94,6 +97,7 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
     (prefs.recentVenues+events.map{it.location}).map{it.trim()}.filter{it.isNotEmpty()}.distinctBy{it.lowercase(Locale.ROOT)}.take(100)
 
 @Composable private fun ConnectivityGlyph(kind:String,color:Color,modifier:Modifier=Modifier.size(16.dp)){
+    val onFill=calendarSurfaceColors().onPrimary
     Canvas(modifier){
         val x=size.width; val y=size.height; val w=1.5.dp.toPx()
         fun line(a:Float,b:Float,c:Float,d:Float)=drawLine(color,Offset(a*x,b*y),Offset(c*x,d*y),w,StrokeCap.Round)
@@ -112,8 +116,8 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
                     };close()
                 }
                 drawPath(path,color)
-                drawLine(Color.White,Offset(.26f*x,.51f*y),Offset(.43f*x,.67f*y),w*.76f,StrokeCap.Round)
-                drawLine(Color.White,Offset(.43f*x,.67f*y),Offset(.73f*x,.32f*y),w*.76f,StrokeCap.Round)
+                drawLine(onFill,Offset(.26f*x,.51f*y),Offset(.43f*x,.67f*y),w*.76f,StrokeCap.Round)
+                drawLine(onFill,Offset(.43f*x,.67f*y),Offset(.73f*x,.32f*y),w*.76f,StrokeCap.Round)
             }
             "refresh"->{
                 drawArc(color,35f,292f,false,Offset(.17f*x,.17f*y),Size(.66f*x,.66f*y),style=Stroke(w*.8f))
@@ -126,8 +130,8 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
             "offline"->{
                 val cloud=Path().apply{moveTo(.21f*x,.71f*y);cubicTo(.02f*x,.61f*y,.02f*x,.44f*y,.22f*x,.38f*y);cubicTo(.22f*x,.12f*y,.55f*x,.04f*y,.68f*x,.31f*y);cubicTo(.97f*x,.29f*y,1.04f*x,.70f*y,.76f*x,.71f*y);lineTo(.21f*x,.71f*y)}
                 drawPath(cloud,color,style=Stroke(w));line(.12f,.09f,.84f,.86f)
-                drawCircle(color,.22f*x,Offset(.80f*x,.78f*y));drawLine(Color.White,Offset(.70f*x,.78f*y),Offset(.78f*x,.86f*y),w,StrokeCap.Round)
-                drawLine(Color.White,Offset(.78f*x,.86f*y),Offset(.91f*x,.69f*y),w,StrokeCap.Round)
+                drawCircle(color,.22f*x,Offset(.80f*x,.78f*y));drawLine(onFill,Offset(.70f*x,.78f*y),Offset(.78f*x,.86f*y),w,StrokeCap.Round)
+                drawLine(onFill,Offset(.78f*x,.86f*y),Offset(.91f*x,.69f*y),w,StrokeCap.Round)
             }
             else->{line(.5f,.1f,.5f,.9f);line(.1f,.5f,.9f,.5f)}
         }
@@ -149,8 +153,8 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
 }
 @Composable private fun ConnectivitySwitch(checked:Boolean,p:ConnectivityPalette,enabled:Boolean){
     val on = checked && enabled
-    val track = if (on) p.blue else if (enabled) p.line else p.line.copy(alpha=.52f)
-    val thumb = if (enabled) Color.White else p.paper
+    val track = if (on) calendarSurfaceColors().primary else if (enabled) calendarSurfaceColors().switchOff else p.line.copy(alpha=.52f)
+    val thumb = if (enabled && on) calendarSurfaceColors().onPrimary else p.paper
     Box(Modifier.size(37.dp,22.dp).clip(CircleShape).background(track),
         contentAlignment=if(on)Alignment.CenterEnd else Alignment.CenterStart){
         Box(Modifier.padding(2.dp).size(18.dp).background(thumb,CircleShape))
@@ -193,7 +197,7 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
                             if(good){Box(Modifier.size(7.dp).background(p.green,CircleShape));Spacer(Modifier.width(4.dp))}
                             if(valueIcon!=null){ConnectivityGlyph(valueIcon,p.secondary,Modifier.size(12.dp));Spacer(Modifier.width(5.dp))}
                             Text(value,Modifier.weight(1f,fill=false),fontSize=if(badge)10.5.sp else 12.sp,lineHeight=16.sp,color=p.secondary,textAlign=TextAlign.End)
-                            if(selectedProvider){Spacer(Modifier.width(4.dp));ConnectivityGlyph("selected",p.blue,Modifier.size(14.dp).semantics{contentDescription="Selected provider, not connected"})}
+                            if(selectedProvider){Spacer(Modifier.width(4.dp));ConnectivityGlyph("selected",calendarSurfaceColors().primary,Modifier.size(14.dp).semantics{contentDescription="Selected provider, not connected"})}
                         }
                         if(action!=null){Spacer(Modifier.width(6.dp));ConnectivityGlyph("next",p.secondary.copy(alpha=.48f),Modifier.size(11.dp))}
                     }
@@ -222,8 +226,8 @@ private fun venuesFrom(events:List<Entry>,prefs:CalendarLinkPreferences)=
     Spacer(Modifier.height((20.dp-safeBottom).coerceIn(0.dp,20.dp)))
 }
 @Composable private fun ConnectivityFab(p:ConnectivityPalette,onQuick:()->Unit){
-    Box(Modifier.size(40.dp).shadow(4.dp,CircleShape).clip(CircleShape).background(Color(0xff326add)).clickable(onClick=onQuick)
-        .semantics{contentDescription="New event"},contentAlignment=Alignment.Center){ConnectivityGlyph("plus",Color.White,Modifier.size(19.dp))}
+    Box(Modifier.size(40.dp).shadow(4.dp,CircleShape).clip(CircleShape).background(calendarSurfaceColors().primary).clickable(onClick=onQuick)
+        .semantics{contentDescription="New event"},contentAlignment=Alignment.Center){ConnectivityGlyph("plus",calendarSurfaceColors().onPrimary,Modifier.size(19.dp))}
 }
 
 @Composable

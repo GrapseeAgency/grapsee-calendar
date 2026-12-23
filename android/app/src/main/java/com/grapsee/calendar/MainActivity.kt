@@ -70,18 +70,7 @@ open class MainActivity : ComponentActivity() {
             ViewModelProvider(this)[CalendarNativeAccountOwner::class.java] else null
         enableEdgeToEdge()
         setContent {
-            val colors =
-                if (isSystemInDarkTheme())
-                    darkColorScheme(primary = Color(0xffa9c0ff), secondary = Color(0xff9dccb7), background = Color(0xff17191d), surface = Color(0xff17191d))
-                else
-                    lightColorScheme(
-                        primary = Color(0xff305cb8),
-                        onPrimary = Color.White,
-                        primaryContainer = Color(0xffe7edf9),
-                        secondary = Color(0xff7a519c),
-                        background = Color(0xfffaf9f4),
-                        surface = Color(0xfffaf9f4),
-                    )
+            val colors = calendarMaterialScheme(calendarSurfaceColors(isSystemInDarkTheme()))
             MaterialTheme(colorScheme = colors) {
                 CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
                     javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput, accountOwner)
@@ -516,9 +505,7 @@ private fun CalendarScreen(
 
     CompositionLocalProvider(LocalCalendarWorkspace provides workspace,
         LocalCalendarDisplayZone provides displayZone,LocalCalendarAccountNavigation provides ::showAccount) {
-        val dark = calendarDarkTheme()
-        val selectedColors = if (dark) darkColorScheme(primary = Color(0xffa9c0ff)) else
-            lightColorScheme(primary = Color(0xff305cb8), surface = Color(0xfffaf9f4), background = Color(0xfffaf9f4))
+        val selectedColors = calendarMaterialScheme(calendarSurfaceColors())
         MaterialTheme(colorScheme = selectedColors) {
           // Resolve palette only after the saved app appearance is in scope.
           CalendarTactileHost {
@@ -560,6 +547,7 @@ private fun CalendarScreen(
                         onPanelOpened = { accountOwner?.panelOpened() },
                         onNativeLink = { accountOwner?.link { nativeLinkLauncher.launch(it) } },
                         onNativeUnlink = { accountOwner?.unlink() },
+                        previewMode = !allowNotices,
                     )
                     "settings","appearance" -> CalendarSettingsScreen(
                         workspace, data.size, store.storageBytes(), ::updateWorkspace, ::back,
@@ -624,6 +612,9 @@ private fun CalendarScreen(
                                 templateRepeat = encodeEditorRepeat(rule)
                                 push("templates")
                             }, onSettings = ::showAccount, onAlerts = { push("alerts") },
+                            defaultTimedZone = workspace.defaultTimeZoneId.takeIf {
+                                saved==null && template==null && quickSeed==null && copied==null && start==null
+                            },
                         )
                     }
                 }

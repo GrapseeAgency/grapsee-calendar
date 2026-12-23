@@ -47,17 +47,17 @@ import java.util.Locale
 import java.util.UUID
 
 private data class LibraryColors(val bg:Color,val card:Color,val outline:Color,val ink:Color,val secondary:Color,val blue:Color,val chip:Color,val field:Color,val toolbar:Color)
-@Composable private fun libraryColors():LibraryColors =
-    if (MaterialTheme.colorScheme.background.luminance() < .2f)
-        LibraryColors(Color(0xff17191d),Color(0xff25282e),Color(0xff40434a),Color(0xfff2f1ec),Color(0xffc5c4bd),Color(0xffbdd0ff),Color(0xff283958),Color(0xff25282e),Color(0xff25282e))
-    else LibraryColors(Color(0xfff8f5f0),Color(0xfffcfbf7),Color(0xffd9d5cc),Color(0xff10110f),Color(0xff595750),Color(0xff2858aa),Color(0xffe3eafa),Color.White,Color(0xfffbfaf6))
+@Composable private fun libraryColors():LibraryColors {
+    val p=calendarSurfaceColors()
+    return LibraryColors(p.page,p.card,p.border,p.ink,p.secondary,p.accent,p.todaySurface,p.addField,p.agenda)
+}
 private val libraryShape = RoundedCornerShape(10.dp)
-private fun templateColor(c:EventCategory)= when(c) {
+@Composable private fun templateColor(c:EventCategory)= calendarCategoryAccent(c,when(c) {
     EventCategory.WORK -> Color(0xff3569d7)
     EventCategory.PERSONAL -> Color(0xff279f64)
     EventCategory.FOCUS -> Color(0xff8951cc)
     else -> Color(0xff92928f)
-}
+})
 private fun clockLabel(m:Int):String = String.format(Locale.ROOT,"%02d:%02d", m / 60,m % 60)
 private fun lengthLabel(start:Int?,end:Int?):String {
     if (start==null || end==null) return "All day"
@@ -136,8 +136,8 @@ private data class SettingsModalChoice(
     Spacer(Modifier.height((20.dp-safeBottom).coerceIn(0.dp,20.dp)).background(colors.toolbar))
 }
 @Composable private fun LibraryFab(label:String,onClick:()->Unit){
-    Box(Modifier.size(42.dp).shadow(5.dp,CircleShape).clip(CircleShape).background(Color(0xff3267dc)).clickable(onClick=onClick)
-        .semantics{contentDescription=label},contentAlignment=Alignment.Center){ LibraryGlyph("plus",Color.White,Modifier.size(19.dp)) }
+    Box(Modifier.size(42.dp).shadow(5.dp,CircleShape).clip(CircleShape).background(calendarSurfaceColors().primary).clickable(onClick=onClick)
+        .semantics{contentDescription=label},contentAlignment=Alignment.Center){ LibraryGlyph("plus",calendarSurfaceColors().onPrimary,Modifier.size(19.dp)) }
 }
 @Composable private fun LibrarySection(s:String,colors:LibraryColors){
     Text(s,Modifier.fillMaxWidth(),fontSize=11.sp,lineHeight=14.sp,color=colors.secondary)
@@ -306,7 +306,9 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
     val openAccount=LocalCalendarAccountNavigation.current
     var status by remember { mutableStateOf("") }
     val current=state.calendars.firstOrNull{it.id==state.defaultCalendarId}
-    val localZone=remember { ZonedDateTime.now().format(DateTimeFormatter.ofPattern("z, O",Locale.getDefault())) }
+    val deviceZone=LocalCalendarDisplayZone.current
+    val localZone=ZonedDateTime.now(deviceZone).format(DateTimeFormatter.ofPattern("z, O",Locale.getDefault()))
+    val zoneLabel=state.defaultTimeZoneId?.replace('_',' ') ?: "Device local ($localZone)"
     val capacity=if(storageBytes>=1048576)String.format(Locale.US,"%.1f MB",storageBytes/1048576.0) else String.format(Locale.US,"%.1f KB",storageBytes/1024.0)
     val version=remember(context) { runCatching{context.packageManager.getPackageInfo(context.packageName,0).versionName}.getOrNull() }
     val versionLabel=version?.let{"v$it"} ?: "Version unavailable"
@@ -325,7 +327,7 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                     if(!appearanceOnly){
                     SettingsItem("Time Format",if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)",c,action={choose="time"})
                     SettingsItem("Default Event Duration",if(state.defaultDuration==60)"1 hour" else lengthLabel(0,state.defaultDuration),c,action={choose="duration"})
-                    SettingsItem("Time Zone Lock","Device local ($localZone)",c,action={choose="zone"})
+                    SettingsItem("Time Zone Lock",zoneLabel,c,action={choose="zone"})
                     }
                     SettingsItem("Show Week Numbers",if(state.showWeekNumbers)"On" else "Off",c,
                         checked=state.showWeekNumbers,onToggle={onChange(state.copy(showWeekNumbers=it))},last=true)
@@ -338,7 +340,7 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                 }
                 if(!appearanceOnly){
                 SettingsGroup("DEFAULTS & NOTIFICATIONS",c){
-                    SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"},marker=current?.category?.let(::templateColor))
+                    SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"},marker=current?.category?.let{templateColor(it)})
                     SettingsItem("Default Alert Time",state.notice.firstLead?.let { "$it min before" } ?: "None",c,onAlerts)
                     SettingsItem("Second Alert",state.notice.secondLead?.let {"$it min before"} ?: "None",c,onAlerts)
                     SettingsItem("Device Notifications",if(state.notice.localEnabled)"Enabled (device permission applies)" else "Off",c,onAlerts,last=true,badge=true)
@@ -421,8 +423,10 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
         }
     }
     if(choose=="zone")TactileModal(onDismissRequest={choose=""}){
-        TactileHeader("Time Zone Lock","Device local ($localZone)")
-        Text("Floating timed events use the device time zone. Choose a time zone in an individual timed event to lock its instant. Changing Android date and time settings is not a change to saved event fields.",color=TactileMuted,fontSize=13.sp,lineHeight=18.sp)
+        TactileHeader("Time Zone Lock",zoneLabel)
+        Text("Choose a default for new timed events typed in the editor or Quick Add. Existing events, duplicates, templates, calendar-grid time slots and all-day events keep their own time rules. You can override the default in each event.",color=TactileMuted,fontSize=13.sp,lineHeight=18.sp)
+        TactileOption("Choose default time zone","Device local or a fixed IANA time zone",glyph=TactileGlyph.Clock,
+            modifier=Modifier.testTag("settings-default-zone"),onClick={choose="default-zone"})
         TactileOption("Android date & time settings","Open system settings",glyph=TactileGlyph.Globe,onClick={
             choose=""
             runCatching{context.startActivity(Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
@@ -430,6 +434,9 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
         })
         TactileFooter(dismiss={TactileAction("Close",{choose=""})})
     }
+    if(choose=="default-zone")CalendarTimeZonePanel(state.defaultTimeZoneId,onClose={choose=""},onDone={zone->
+        onChange(state.copy(defaultTimeZoneId=zone));choose=""
+    },defaultPreference=true)
     if(choose=="cache")TactileAlert(onDismissRequest={choose=""},title={Text("Clear Local Cache")},
         text={Text(if(recentCount==0)"There is no recent venue history to clear. Saved event locations, events, templates, backups and preferences are not deleted."
             else "Clear this device’s $recentCount recent venue suggestions? Saved event locations, events, templates and backups will not be deleted. Locations from saved events remain available as suggestions.")},
@@ -466,9 +473,9 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
                 Box(Modifier.size(9.dp).background(marker,CircleShape));Spacer(Modifier.width(5.dp))
             }
             if(checked!=null){
-                Box(Modifier.size(29.dp,17.dp).clip(CircleShape).background(if(checked)c.blue else c.outline),
+                Box(Modifier.size(29.dp,17.dp).clip(CircleShape).background(if(checked)calendarSurfaceColors().primary else calendarSurfaceColors().switchOff),
                     contentAlignment=if(checked)Alignment.CenterEnd else Alignment.CenterStart){
-                    Box(Modifier.padding(2.dp).size(13.dp).background(Color.White,CircleShape))
+                    Box(Modifier.padding(2.dp).size(13.dp).background(if(checked)calendarSurfaceColors().onPrimary else calendarSurfaceColors().card,CircleShape))
                 }
             } else {
                 Text(value,modifier=Modifier.widthIn(max=valueCap).then(if(badge)Modifier.clip(RoundedCornerShape(4.dp)).background(c.bg).padding(horizontal=5.dp,vertical=2.dp) else Modifier),

@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -211,7 +212,7 @@ internal fun parseCalendarQuickAdd(raw: String, today: LocalDate, selected: Loca
         CalendarRepeat(unit,weekdays=if(unit==RepeatUnit.WEEKS)repeatSet?:setOf(date.dayOfWeek.value) else emptySet())
     }
     val entry=runCatching { Entry(id,title,date,start,end,"",bucket.category,location=location,
-        calendarId=bucket.id,repeat=repeat).validate() }
+        calendarId=bucket.id,zoneId=if(start!=null)workspace.defaultTimeZoneId else null,repeat=repeat).validate() }
     return entry.fold({QuickParse(it,highlights=marks.toList())},{fail(it.message ?: "Check event date and time.")})
 }
 
@@ -222,19 +223,16 @@ private data class QuickColors(
 )
 @Composable private fun quickColors(): QuickColors {
     val dark=calendarDarkTheme()
-    // Semantic lexical tints retain their hue families while ensuring light text
-    // remains readable. Surface, input, preview, keycap and CTA all use shared tokens.
-    return QuickColors(TactileIvory,TactileField,TactileCream,TactileInk,TactileMuted,TactileBorder,TactileCobalt,
-        if(dark)Color(0xFF304365) else Color(0xFFD9E4F7),
-        if(dark)Color(0xFF57472B) else Color(0xFFF7EAC8),
-        if(dark)Color(0xFF2F4463) else Color(0xFFDAE6F8),
-        TactileField,TactilePrimary,TactileOnPrimary,TactileQuiet,dark)
+    val c=calendarSurfaceColors()
+    return QuickColors(c.page,c.addField,c.card,c.ink,c.secondary,c.border,c.accent,
+        c.todaySurface,c.warning.copy(alpha=.18f).compositeOver(c.card),c.violetSurface,
+        c.segment,c.primary,c.onPrimary,c.muted,dark)
 }
 @Composable private fun QuickText(text:String,c:QuickColors,size:Int=12,bold:Boolean=false,muted:Boolean=false,modifier:Modifier=Modifier) =
     Text(text,modifier,color=if(muted)c.muted else c.ink,fontSize=size.sp,lineHeight=(size+3).sp,
         fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal)
 
-private fun quickDot(category:EventCategory,dark:Boolean)=when(category) {
+private fun quickDot(category:EventCategory,dark:Boolean,style:String)=alternateCalendarTones(style,category,dark)?.accent ?: when(category) {
     EventCategory.WORK->if(dark)Color(0xFFABC5FF) else Color(0xFF2D65CB)
     EventCategory.PERSONAL->if(dark)Color(0xFF79D8A4) else Color(0xFF399B68)
     EventCategory.FOCUS->if(dark)Color(0xFFCEA9F4) else Color(0xFF9163BF)
@@ -271,7 +269,7 @@ private fun quickDot(category:EventCategory,dark:Boolean)=when(category) {
 
 private data class QuickInsertion(val text:String,val style:SpanStyle)
 /** Insert display-only date and category marks with a monotonic reversible cursor mapping. */
-private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:QuickColors,clock24:Boolean):TransformedText {
+private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:QuickColors,clock24:Boolean,categoryStyle:String):TransformedText {
     val entry=parsed.entry
     val n=original.length
     val additions=mutableMapOf<Int,MutableList<QuickInsertion>>()
@@ -287,7 +285,7 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
             add(timeEnd,"  "+date+clock+" ",SpanStyle(fontSize=10.sp,color=c.muted,background=c.dateTint))
         }
         parsed.highlights.firstOrNull{it.part==QuickPart.CATEGORY}?.let {
-            add(it.range.first,"● ",SpanStyle(fontSize=11.sp,color=quickDot(entry.category,c.dark),background=c.tagTint))
+            add(it.range.first,"● ",SpanStyle(fontSize=11.sp,color=quickDot(entry.category,c.dark,categoryStyle),background=c.tagTint))
         }
     }
     val mapping=IntArray(n+1)
@@ -382,7 +380,7 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
                         cursorBrush=SolidColor(c.blue),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
                         keyboardActions=KeyboardActions(onDone={create()}),
                         visualTransformation=VisualTransformation { original ->
-                            quickEditorTransform(original,parsed,c,workspace.clock24)
+                            quickEditorTransform(original,parsed,c,workspace.clock24,workspace.colorPalette)
                         },decorationBox={inner->
                             Box {if(text.isBlank())QuickText("Describe an event…",c,15,muted=true);inner()}
                         })
@@ -414,11 +412,12 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
                                     QuickText(duration,c,11,muted=true)
                                 }
                             }
+                            entry.zoneId?.let { QuickText("Locked to " + it.replace('_',' '), c, 11, muted=true) }
                             if(entry.location.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically) {
                                 QuickMark("pin",c,Modifier.size(11.dp));Spacer(Modifier.width(6.dp));QuickText(entry.location,c,11)
                             }
                             Row(verticalAlignment=Alignment.CenterVertically) {
-                                Box(Modifier.size(9.dp).background(quickDot(entry.category,c.dark),CircleShape));Spacer(Modifier.width(6.dp))
+                                Box(Modifier.size(9.dp).background(quickDot(entry.category,c.dark,workspace.colorPalette),CircleShape));Spacer(Modifier.width(6.dp))
                                 QuickText(workspace.bucket(entry.bucketId).name,c,11)
                             }
                             entry.repeat?.let { rule ->

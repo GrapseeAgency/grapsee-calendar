@@ -57,12 +57,10 @@ private data class EventPaper(
     val ink: Color, val muted: Color, val blue: Color, val blueTint: Color, val red: Color,
     val profile: Color,
 )
-private val eventLight = EventPaper(Color(0xfffaf9f4), Color(0xfff8f5ef), Color(0xfffdfcf8), Color(0xffddd9d1),
-    Color(0xfff0ede6), Color(0xff171815), Color(0xff565550), Color(0xff2758b4), Color(0xffe5ebfa),
-    Color(0xff9d353e), Color(0xffdcd4c7))
-private val eventDark = EventPaper(Color(0xff17191d), Color(0xff1e2025), Color(0xff25282e), Color(0xff40434a),
-    Color(0xff33373e), Color(0xfff2f1ec), Color(0xffc5c4bd), Color(0xffbed0ff), Color(0xff293958),
-    Color(0xffff9ba5), Color(0xff454138))
+@Composable private fun eventPaper(): EventPaper {
+    val c=calendarSurfaceColors()
+    return EventPaper(c.page,c.agenda,c.card,c.border,c.segment,c.ink,c.secondary,c.accent,c.todaySurface,c.error,c.avatarSurface)
+}
 
 private val fullEventDate = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu")
 private val compactEventDate = DateTimeFormatter.ofPattern("EEEE, MMM d, uuuu")
@@ -284,7 +282,7 @@ internal fun CalendarEventDetail(
     event: Entry, calendar: String, onBack: () -> Unit, onEdit: () -> Unit, onExport: () -> Unit,
     onDuplicate: () -> Unit, onDelete: () -> Unit, onQuickAdd: () -> Unit, onSettings: () -> Unit,
 ) {
-    val paper = if (calendarDarkTheme()) eventDark else eventLight
+    val paper = eventPaper()
     val context = LocalContext.current
     val clock24=LocalCalendarWorkspace.current.clock24
     var linkError by rememberSaveable(event.id) { mutableStateOf(false) }
@@ -398,9 +396,9 @@ internal fun CalendarEventDetail(
                     Modifier.padding(start = eventInset, end = eventInset + 47.dp, top = 2.dp, bottom = 3.dp))
             }
             Box(Modifier.align(Alignment.BottomEnd).padding(end = eventInset, bottom = if (compact) 6.dp else 13.dp)
-                .size(42.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(Color(0xff315fd4))
+                .size(42.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(calendarSurfaceColors().primary)
                 .clickable(role = Role.Button, onClick = onQuickAdd).semantics { contentDescription = "New event" },
-                contentAlignment = Alignment.Center) { EventIcon(EventMark.PLUS, Color.White) }
+                contentAlignment = Alignment.Center) { EventIcon(EventMark.PLUS, calendarSurfaceColors().onPrimary) }
         }
         EventFooter("Add event for ${event.day.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())}…",
             paper, enabled = true, tag = "detail-add", icon = EventMark.PLUS, click = onQuickAdd)
@@ -462,8 +460,9 @@ internal fun CalendarEventForm(
     event: Entry?, initial: Entry, calendars: List<CalendarBucket>, busy: Boolean, scheduled: List<Entry>,
     onCancel: () -> Unit, onSave: (Entry) -> Unit,
     onTemplates: (LocalDate,String?,CalendarRepeat?) -> Unit, onSettings: () -> Unit, onAlerts: () -> Unit,
+    defaultTimedZone: String? = null,
 ) {
-    val paper = if (calendarDarkTheme()) eventDark else eventLight
+    val paper = eventPaper()
     val prefs = LocalCalendarWorkspace.current
     val seed = initial
     var title by rememberSaveable(seed.id, seed.title) { mutableStateOf(seed.title) }
@@ -478,7 +477,7 @@ internal fun CalendarEventForm(
     var calendarId by rememberSaveable(seed.id, seed.calendarId) { mutableStateOf(seed.calendarId) }
     var options by rememberSaveable(seed.id) { mutableStateOf(false) }
     var issue by rememberSaveable(seed.id) { mutableStateOf<String?>(null) }
-    var zone by rememberSaveable(seed.id,seed.zoneId) { mutableStateOf(seed.zoneId) }
+    var zone by rememberSaveable(seed.id,seed.zoneId) { mutableStateOf(seed.zoneId ?: defaultTimedZone) }
     var repeatText by rememberSaveable(seed.id,seed.repeat) { mutableStateOf(encodeEditorRepeat(seed.repeat)) }
     var sheet by rememberSaveable(seed.id) { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<Entry?>(null) }
@@ -509,7 +508,6 @@ internal fun CalendarEventForm(
             scheduled,event?.id,onClose={sheet=null},onDone={ newDate,a,b,all ->
                 dateText=newDate.toString()
                 start=a;end=b;allDay=all
-                if(all) zone=null
                 issue=null;sheet=null
             })
         "zone" -> CalendarTimeZonePanel(zone,onClose={sheet=null},onDone={ chosen -> zone=chosen;issue=null;sheet=null })
@@ -562,7 +560,7 @@ internal fun CalendarEventForm(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 39.dp), verticalAlignment = Alignment.CenterVertically) {
                         PaperText("All-day", paper, strong = true, modifier = Modifier.weight(1f))
-                        EventAllDaySwitch(allDay, paper, !busy) { allDay = it; if(it)zone=null; issue = null }
+                        EventAllDaySwitch(allDay, paper, !busy) { allDay = it; issue = null }
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = paper.border)
                     TimeFormRow("Starts", day, if (allDay) null else start, "event-start", paper,
@@ -657,7 +655,7 @@ internal fun CalendarEventForm(
                         FormInput(url, { if (it.length <= 2048) { url = it; issue = null } }, "URL (optional)",
                             "event-url", paper, enabled = !busy, keyboard = KeyboardType.Uri)
                         PaperAction("Templates", color = paper.blue, fill = paper.blueTint,
-                            click = { onTemplates(day,zone,repeatRule) }, enabled = !busy)
+                            click = { onTemplates(day,if(allDay)null else zone,repeatRule) }, enabled = !busy)
                         Spacer(Modifier.height(5.dp))
                     }
                 }
@@ -716,9 +714,9 @@ private fun EventAllDaySwitch(checked: Boolean, paper: EventPaper, enabled: Bool
         .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .testTag("event-all-day").semantics { contentDescription = "All-day" },
         contentAlignment = Alignment.CenterEnd) {
-        Box(Modifier.size(42.dp, 24.dp).background(if (checked) paper.blue else paper.border, CircleShape)
+        Box(Modifier.size(42.dp, 24.dp).background(if (checked) calendarSurfaceColors().primary else paper.border, CircleShape)
             .padding(2.dp), contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
-            Spacer(Modifier.size(20.dp).shadow(1.dp, CircleShape).background(Color.White, CircleShape))
+            Spacer(Modifier.size(20.dp).shadow(1.dp, CircleShape).background(if(checked) calendarSurfaceColors().onPrimary else calendarSurfaceColors().card, CircleShape))
         }
     }
 }

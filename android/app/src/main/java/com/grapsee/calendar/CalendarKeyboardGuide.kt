@@ -84,18 +84,14 @@ private data class ShortcutPalette(
     val header: Color, val page: Color, val card: Color, val key: Color, val line: Color,
     val ink: Color, val muted: Color, val fill: Color, val action: Color, val avatar: Color,
 )
-private val shortcutLight = ShortcutPalette(
-    Color(0xfffbfaf5), Color(0xfffaf7f0), Color(0xfffaf9f4), Color(0xfff1ece5), Color(0xffdcd7cd),
-    Color(0xff161613), Color(0xff56524b), Color(0xfffefefb), Color(0xff2d60d6), Color(0xffe7e2d8),
-)
-private val shortcutDark = ShortcutPalette(
-    Color(0xff202223), Color(0xff1b1d1e), Color(0xff242627), Color(0xff303333), Color(0xff4b4d4d),
-    Color(0xfff4f1ea), Color(0xffc0bcb2), Color(0xff262829), Color(0xffaac5ff), Color(0xff393b39),
-)
+@Composable private fun shortcutPalette():ShortcutPalette {
+    val c=calendarSurfaceColors()
+    return ShortcutPalette(c.page,c.agenda,c.card,c.segment,c.border,c.ink,c.secondary,c.addField,c.accent,c.avatarSurface)
+}
 
 @Composable
 internal fun CalendarKeyboardGuide(onBack:()->Unit,onSettings:()->Unit,onCommand:(String)->Unit,onQuickAdd:()->Unit) {
-    val palette = if (calendarDarkTheme()) shortcutDark else shortcutLight
+    val palette = shortcutPalette()
     val cardShape = RoundedCornerShape(10.dp)
     val fontScale = LocalDensity.current.fontScale
     val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -165,10 +161,10 @@ internal fun CalendarKeyboardGuide(onBack:()->Unit,onSettings:()->Unit,onCommand
                 }
                 val floating = if(short) 12.dp else 21.dp
                 Box(Modifier.align(Alignment.BottomEnd).padding(end=inset,bottom=floating).size(40.dp)
-                    .shadow(4.dp,CircleShape).clip(CircleShape).background(Color(0xff2e64ec))
+                    .shadow(4.dp,CircleShape).clip(CircleShape).background(calendarSurfaceColors().primary)
                     .testTag("shortcuts-quick-fab").clickable(role=Role.Button,onClick=onQuickAdd)
                     .semantics { contentDescription="Quick add event" },contentAlignment=Alignment.Center) {
-                    ShortcutGlyph("plus",Color.White,16.dp,1.8.dp)
+                    ShortcutGlyph("plus",calendarSurfaceColors().onPrimary,16.dp,1.8.dp)
                 }
             }
             val footer = RoundedCornerShape(8.dp)

@@ -54,18 +54,13 @@ private data class FindPalette(
     val field: Color, val ink: Color, val muted: Color, val blue: Color,
     val selection: Color, val selectionLine: Color, val footer: Color,
 )
-@Composable private fun findPalette(): FindPalette = if (calendarDarkTheme()) {
-    FindPalette(Color(0xff17191d), Color(0xff1e2025), Color(0xff25282e), Color(0xff42454a),
-        Color(0xff292c33), Color(0xfff2f1ec), Color(0xffc5c4bd), Color(0xffacc8ff),
-        Color(0xff253650), Color(0xff60769b), Color(0xff25282e))
-} else {
-    FindPalette(Color(0xfffbfaf6), Color(0xfff8f5f0), Color(0xfffbfaf6), Color(0xffdcd7cf),
-        Color(0xfff3f0eb), Color(0xff171814), Color(0xff5e5a52), Color(0xff2c5dbe),
-        Color(0xffeff6fe), Color(0xffb3c2db), Color.White)
+@Composable private fun findPalette(): FindPalette {
+    val c=calendarSurfaceColors()
+    return FindPalette(c.page,c.agenda,c.card,c.border,c.addField,c.ink,c.secondary,c.accent,c.todaySurface,c.selectedLine,c.page)
 }
 private val findInset = 14.dp
 private val findShape = RoundedCornerShape(10.dp)
-private val findButtonBlue = Color(0xff3265dc)
+private val findButtonBlue: Color @Composable get() = calendarSurfaceColors().primary
 private val chipShape = RoundedCornerShape(8.dp)
 
 @Composable
@@ -84,12 +79,12 @@ private fun FindTextAction(text: String, ink: Color, modifier: Modifier = Modifi
     }
 }
 
-private fun categoryInk(category: EventCategory): Color = when (category) {
+@Composable private fun categoryInk(category: EventCategory): Color = calendarCategoryAccent(category,when (category) {
     EventCategory.GENERAL -> Color(0xff738c90)
     EventCategory.WORK -> Color(0xff3365cb)
     EventCategory.PERSONAL -> Color(0xff349d6e)
     EventCategory.FOCUS -> Color(0xff9b6dc8)
-}
+})
 private fun findCount(count: Int, word: String = "event") = "$count $word" + if (count == 1) "" else "s"
 private fun clockRange(event: Entry, clock24: Boolean): String =
     if (event.start == null || event.end == null) "All day"
@@ -223,7 +218,7 @@ private enum class FindGlyph {
     Box(Modifier.size(42.dp).shadow(5.dp, CircleShape).clip(CircleShape).background(findButtonBlue)
         .clickable(role = Role.Button, onClick = action)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        FindIcon(FindGlyph.PLUS, Color.White, Modifier.size(22.dp))
+        FindIcon(FindGlyph.PLUS, calendarSurfaceColors().onPrimary, Modifier.size(22.dp))
     }
 }
 @Composable private fun FindSectionLabel(title: String, palette: FindPalette, modifier: Modifier = Modifier) {
@@ -709,7 +704,7 @@ internal fun CalendarSetsScreen(
     val shape=if(circle) CircleShape else RoundedCornerShape(4.dp)
     Box(Modifier.size(16.dp).clip(shape).background(if(checked) findButtonBlue else Color.Transparent)
         .border(1.dp,if(checked) findButtonBlue else palette.muted,shape),contentAlignment=Alignment.Center) {
-        if(checked) FindIcon(FindGlyph.CHECK,Color.White,Modifier.size(13.dp))
+        if(checked) FindIcon(FindGlyph.CHECK,calendarSurfaceColors().onPrimary,Modifier.size(13.dp))
     }
 }
 @Composable private fun WorkspaceFocusCard(

@@ -147,7 +147,7 @@ private fun zoneOffset(z: ZonedDateTime): String {
         if(absolute%60==0) "" else ":" + (absolute%60).toString().padStart(2,'0')
 }
 
-@Composable internal fun CalendarTimeZonePanel(zoneId: String?, onClose: () -> Unit, onDone: (String?) -> Unit) {
+@Composable internal fun CalendarTimeZonePanel(zoneId: String?, onClose: () -> Unit, onDone: (String?) -> Unit, defaultPreference: Boolean = false) {
     val colors=scheduleInk()
     val sys=remember { ZoneId.systemDefault().id }
     val defaultZone=remember(sys) { sys.takeIf { it in ZoneId.getAvailableZoneIds() } ?: "UTC" }
@@ -176,7 +176,7 @@ private fun zoneOffset(z: ZonedDateTime): String {
             .map { id -> known.find { it.id==id } ?: ZoneChoice(id,zoneTitle(id)) }
     }
     val popular=scheduleZones.filterNot { it.id in suggested.map(ZoneChoice::id) }
-    ScheduleSheet("Select Time Zone","calendar-time-zone",.67f,colors,onClose,{onDone(if(locked) chosen else null)}) {
+    ScheduleSheet(if(defaultPreference)"Default Time Zone" else "Select Time Zone","calendar-time-zone",.67f,colors,onClose,{onDone(if(locked) chosen else null)}) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=14.dp)
             .padding(top=7.dp,bottom=16.dp)) {
             ScheduleCard(colors,fill=colors.chip) {
@@ -205,12 +205,12 @@ private fun zoneOffset(z: ZonedDateTime): String {
             Spacer(Modifier.height(13.dp))
             ScheduleCard(colors) {
                 Row(Modifier.fillMaxWidth().toggleable(value=locked,role=Role.Switch,onValueChange={locked=it})
-                    .semantics { contentDescription="Lock event to specific time zone" }
+                    .semantics { contentDescription=if(defaultPreference)"Lock new timed events by default" else "Lock event to specific time zone" }
                     .testTag("time-zone-lock").padding(horizontal=10.dp,vertical=7.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        ScheduleText("Lock event to specific time zone",colors,12,bold=true)
-                        ScheduleText("Event time stays fixed regardless of device location",colors,11,muted=true)
+                        ScheduleText(if(defaultPreference)"Lock new timed events by default" else "Lock event to specific time zone",colors,12,bold=true)
+                        ScheduleText(if(defaultPreference)"Off uses the device time zone; existing events are unchanged" else "Event time stays fixed regardless of device location",colors,11,muted=true)
                     }
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.width(42.dp).height(26.dp).background(if(locked)colors.primary else colors.quiet,CircleShape)) {

@@ -27,6 +27,8 @@ import javax.crypto.spec.GCMParameterSpec
 internal class GrapseeIdentitySessionStore(context: Context) {
     private val base = File(context.applicationContext.noBackupFilesDir, FILENAME)
     private val storage = AtomicFile(base)
+    // Durable, non-sensitive tombstone. Never restore a session after explicit removal starts.
+    private val removalMarker = File(context.applicationContext.noBackupFilesDir, "grapsee-identity-removal-pending")
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
@@ -45,6 +47,7 @@ internal class GrapseeIdentitySessionStore(context: Context) {
         // If deletion fails, this process never restores the old record. A later successful
         // authenticated save may replace it. The caller must not report failed clear as unlink.
         var suspended = false
+        var removalPending = false
     }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
@@ -124,20 +127,20 @@ internal class GrapseeIdentitySessionStore(context: Context) {
      * invalidation and best-effort deletion, requiring fresh sign-in.
      */
     fun load(nowEpochMillis: Long = System.currentTimeMillis()): GrapseeIdentitySession? = synchronized(LOCK) {
-        if (suspended) return@synchronized null
+        if (suspended || pendingRemovalLocked()) return@synchronized null
         var sealed: ByteArray? = null
         var plaintext: ByteArray? = null
         try {
             sealed = storage.openRead().use(::readBounded)
             plaintext = decrypt(sealed)
             val session = GrapseeIdentitySessionCodec.decode(plaintext, nowEpochMillis)
-            if (session == null) clearLocked()
+            if (session == null && !clearLocked()) markRemovalLocked()
             session
         } catch (_: FileNotFoundException) {
-            clearLocked()
+            if (!clearLocked()) markRemovalLocked()
             null
         } catch (_: Exception) {
-            clearLocked()
+            if (!clearLocked()) markRemovalLocked()
             null
         } finally {
             sealed?.fill(0)
@@ -151,8 +154,9 @@ internal class GrapseeIdentitySessionStore(context: Context) {
      * authenticated state when this returns false.
      */
     fun save(session: GrapseeIdentitySession, nowEpochMillis: Long = System.currentTimeMillis()): Boolean = synchronized(LOCK) {
+        if (pendingRemovalLocked()) return@synchronized false
         val payload = GrapseeIdentitySessionCodec.encode(session, nowEpochMillis)
-        if (payload == null) { clearLocked(); return@synchronized false }
+        if (payload == null) { if(!clearLocked()) markRemovalLocked(); return@synchronized false }
         suspended = true
         var sealed: ByteArray? = null
         try {
@@ -173,7 +177,7 @@ internal class GrapseeIdentitySessionStore(context: Context) {
             suspended = false
             true
         } catch (_: Exception) {
-            clearLocked()
+            if(!clearLocked()) markRemovalLocked()
             false
         } finally {
             payload.fill(0)
@@ -186,7 +190,31 @@ internal class GrapseeIdentitySessionStore(context: Context) {
      * True only when both the file and alias are confirmed absent. No network/revocation
      * is performed here; that is the separately authorized identity bridge's responsibility.
      */
-    fun clear(): Boolean = synchronized(LOCK) { clearLocked() }
+    fun hasPendingRemoval(): Boolean = synchronized(LOCK) { pendingRemovalLocked() }
+
+    private fun pendingRemovalLocked(): Boolean = removalPending ||
+        runCatching { removalMarker.exists() }.getOrDefault(true)
+
+    private fun markRemovalLocked() {
+        removalPending = true
+        suspended = true
+        // Constant marker only; no credentials or user data. If the disk itself fails,
+        // keep this process blocked and still attempt both existing storage deletions.
+        runCatching {
+            java.io.FileOutputStream(removalMarker).use { out ->
+                out.write(1); out.fd.sync()
+            }
+        }
+    }
+
+    fun clear(): Boolean = synchronized(LOCK) {
+        markRemovalLocked()
+        if (!clearLocked()) return@synchronized false
+        val removed = runCatching { !removalMarker.exists() || removalMarker.delete() }.getOrDefault(false)
+        if (!removed || removalMarker.exists()) return@synchronized false
+        removalPending = false
+        true
+    }
 
     private fun clearLocked(): Boolean {
         suspended = true

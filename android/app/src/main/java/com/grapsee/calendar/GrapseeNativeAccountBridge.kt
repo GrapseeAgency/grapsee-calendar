@@ -59,10 +59,12 @@ internal class GrapseeNativeAccountBridge(
             ?.let { GrapseeAccountProfile(it.displayName,it.email,it.expiresAtEpochMillis) }
     }
 
+    suspend fun hasPendingRemoval(): Boolean = withContext(Dispatchers.IO) { secureStore.hasPendingRemoval() }
+
     /** Call following an explicit Link action; host launches the returned external browser intent. */
     suspend fun startLink(): Intent = gate.withLock {
         cancelPending()
-        check(currentProfile()==null){"Unlink the current account first."}
+        check(!hasPendingRemoval() && currentProfile()==null && !hasPendingRemoval()){"Unlink the current account first."}
         val metadata = transport.discovery()
         val fresh = {
             // AppAuth's secure random URL alphabet also fits state and nonce.
@@ -101,7 +103,7 @@ internal class GrapseeNativeAccountBridge(
                 sent.responseType != ResponseTypeValues.CODE || sent.scope?.split(' ')?.toSet()!=IDENTITY_SCOPES ||
                 sent.codeVerifierChallengeMethod != "S256" || sent.codeVerifierChallenge != pending.codeChallenge ||
                 CodeVerifierUtil.deriveCodeVerifierChallenge(verifier) != pending.codeChallenge ||
-                response.authorizationCode.isNullOrBlank()) return@withLock null
+                !callbacks.matchesForwardedCode(pending.requestId,response.authorizationCode)) return@withLock null
 
             val token=exchange(response)
             val bearer=token.accessToken?.takeIf{it.length in 1..16_384 && it.all { c->c.code in 33..126 }}
@@ -111,8 +113,16 @@ internal class GrapseeNativeAccountBridge(
             val expiryMs=token.accessTokenExpirationTime?.takeIf{it>clock()} ?: return@withLock null
             val jwt=token.idToken?.takeIf{it.length in 1..24_576} ?: return@withLock null
             val claims=withContext(Dispatchers.IO) {
-                verifyCalendarIdToken(jwt,transport.readJwks(),deployment.idTokenSigningAlgorithm)
+                verifyCalendarIdToken(jwt,transport.readJwks(),deployment.idTokenSigningAlgorithm,bearer)
             }
+            val checkedAt=seconds()
+            if(claims.issuer!=pending.issuer || claims.nonce!=pending.nonce ||
+                claims.audience!=setOf(pending.clientId) ||
+                (claims.authorizedParty!=null && claims.authorizedParty!=pending.clientId) ||
+                claims.subject.isBlank() || claims.subject.length>255 || claims.subject.any{it.code !in 33..126} ||
+                checkedAt !in pending.createdAtEpochSeconds until pending.deadlineEpochSeconds ||
+                claims.issuedAt !in (pending.createdAtEpochSeconds-60).coerceAtLeast(0)..(checkedAt+60) ||
+                claims.expiresAt<=checkedAt || claims.expiresAt<=claims.issuedAt) return@withLock null
             val info=transport.userInfo(bearer)
             val principal=txn.finish(deployment,CalendarVerifiedIdentityResult(
                 requestId=pending.requestId,callbackState=requireNotNull(response.state),

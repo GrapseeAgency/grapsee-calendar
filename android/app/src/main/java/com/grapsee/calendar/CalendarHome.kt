@@ -54,35 +54,11 @@ internal enum class CalendarMode(val label: String) {
     MONTH("Month"), AGENDA("Agenda"), DAY("Day"), THREE_DAY("3-Day"), WEEK("Week"), YEAR("Year")
 }
 
-private data class HomeColors(
-    val page: Color,
-    val agenda: Color,
-    val card: Color,
-    val border: Color,
-    val segment: Color,
-    val addField: Color,
-    val avatarSurface: Color,
-    val avatarInk: Color,
-    val ink: Color,
-    val secondary: Color,
-    val muted: Color,
-    val todaySurface: Color,
-    val todayInk: Color,
-)
-private val lightHome = HomeColors(
-    Color(0xfffaf9f4), Color(0xfff8f5ef), Color(0xfffdfcf8), Color(0xffddd9d1),
-    Color(0xfff1eee8), Color(0xfffffefa), Color(0xffdcd4c7), Color(0xff4b473f),
-    Color(0xff161714), Color(0xff565550), Color(0xff77766f),
-    Color(0xffe8edf9), Color(0xff2858aa),
-)
-private val darkHome = HomeColors(
-    Color(0xff17191d), Color(0xff1e2025), Color(0xff25282e), Color(0xff40434a),
-    Color(0xff24272d), Color(0xff25282e), Color(0xff454138), Color(0xffece4d5),
-    Color(0xfff2f1ec), Color(0xffc5c4bd), Color(0xffaaa9a3),
-    Color(0xff283958), Color(0xffbdd0ff),
-)
-private val selectionBrush = Brush.linearGradient(listOf(Color(0xff3867cb), Color(0xff4672d4)))
-private val floatingBlue = Brush.linearGradient(listOf(Color(0xff376ce6), Color(0xff2b5bcf)))
+private typealias HomeColors = CalendarSurfaceColors
+private val selectionBrush: Brush @Composable get() =
+    Brush.linearGradient(listOf(calendarSurfaceColors().primary, calendarSurfaceColors().primaryEdge))
+private val floatingBlue: Brush @Composable get() =
+    Brush.linearGradient(listOf(calendarSurfaceColors().fabStart, calendarSurfaceColors().fabEnd))
 private val horizontalInset = 14.dp
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM uuuu")
 private val dateFormat = DateTimeFormatter.ofPattern("EEEE, MMMM d")
@@ -192,7 +168,7 @@ internal fun CalendarHome(
     onAppShortcut: (String) -> Unit = {},
 ) {
     val prefs = LocalCalendarWorkspace.current
-    val colors = if (calendarDarkTheme()) darkHome else lightHome
+    val colors = calendarSurfaceColors()
     var mode by rememberSaveable { mutableStateOf(CalendarMode.MONTH) }
     var showModeMenu by rememberSaveable { mutableStateOf(false) }
     var showJump by rememberSaveable { mutableStateOf(false) }
@@ -257,7 +233,7 @@ internal fun CalendarHome(
         })
     ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing = 0.sp)) {
         Column(
-            Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing)
+            Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-home-shell")
                 .focusRequester(keyFocus).onPreviewKeyEvent { key -> key.calendarShortcut()?.let{applyShortcut(it);true}?:false }.focusable(),
         ) {
             Row(
@@ -365,7 +341,7 @@ internal fun CalendarHome(
                             Spacer(Modifier.fillMaxWidth().padding(horizontal = 1.dp).height(if (compactLabels) 39.dp else 25.dp)
                                 .background(selectionBrush, RoundedCornerShape(11.dp)))
                         Text(
-                            candidate.label, color = if (selectedMode) Color.White else colors.ink,
+                            candidate.label, color = if (selectedMode) colors.onPrimary else colors.ink,
                             fontWeight = if (selectedMode) FontWeight.Medium else FontWeight.Normal,
                             fontSize = 11.sp, lineHeight = 15.sp, maxLines = if (compactLabels) 2 else 1,
                         )
@@ -483,7 +459,7 @@ internal fun CalendarHome(
                             .clickable(enabled = !busy, role = Role.Button, onClick = onNew)
                             .semantics { contentDescription = "New event" },
                         contentAlignment = Alignment.Center,
-                    ) { Glyph(CalendarGlyph.ADD, Color.White, Modifier.size(20.dp)) }
+                    ) { Glyph(CalendarGlyph.ADD, colors.onPrimary, Modifier.size(20.dp)) }
                 }
             }
             HorizontalDivider(color = colors.border)
@@ -620,21 +596,21 @@ private fun MonthPlate(
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 Text(date.dayOfMonth.toString(),
-                                    color = if (active) Color.White else if (inMonth) colors.ink else colors.muted,
+                                    color = if (active) colors.onPrimary else if (inMonth) colors.ink else colors.muted,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     fontSize = 13.5.sp, lineHeight = 17.sp,
                                 )
                                 if(labelGrid) {
                                     val first=entries.firstOrNull()
                                     if(first!=null) {
-                                        Text(first.title,Modifier.fillMaxWidth(),color=if(active)Color.White else colors.ink,
+                                        Text(first.title,Modifier.fillMaxWidth(),color=if(active)colors.onPrimary else colors.ink,
                                             fontSize=calendarEventSp(9),lineHeight=calendarEventSp(12),
                                             maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
                                         Row(horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically) {
                                             CalendarDot(categoryColor(first.category),4)
                                             val occurrenceCount=entries.distinctBy{it.sourceOccurrenceKey}.size
                                             if(occurrenceCount>1)Text("+${occurrenceCount-1}",fontSize=calendarEventSp(8),
-                                                lineHeight=calendarEventSp(10),color=if(active)Color.White else colors.secondary)
+                                                lineHeight=calendarEventSp(10),color=if(active)colors.onPrimary else colors.secondary)
                                         }
                                     } else Spacer(Modifier.height((18*scaleText.coerceAtLeast(1f)).dp))
                                 } else Row(

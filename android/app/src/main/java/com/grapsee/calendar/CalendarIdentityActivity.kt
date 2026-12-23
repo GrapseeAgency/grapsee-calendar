@@ -63,6 +63,7 @@ internal data class CalendarNativeAccountUi(
     val profile: GrapseeAccountProfile? = null,
     val busy: Boolean = false,
     val message: String? = null,
+    val localRemovalPending: Boolean = false,
 )
 
 internal class CalendarNativeAccountOwner(private val app: Application) : AndroidViewModel(app) {
@@ -86,18 +87,19 @@ internal class CalendarNativeAccountOwner(private val app: Application) : Androi
         scope.launch {
             try {
                 val local = bridge?.currentProfile()
-                if (!ui.busy && stateVersion == requestedVersion) publish(local)
+                val pending = bridge?.hasPendingRemoval() == true
+                if (!ui.busy && stateVersion == requestedVersion) publish(local, localRemovalPending = pending)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (!ui.busy && stateVersion == requestedVersion) publish(null, "Couldn’t read the saved account link.")
+                if (!ui.busy && stateVersion == requestedVersion) publish(null, "Couldn’t read the saved account link.", localRemovalPending = true)
             }
         }
     }
 
     /** Only the explicit button in Account & Settings calls this. */
     fun link(launchBrowser: (Intent) -> Unit) {
-        if (ui.busy || ui.profile != null || configured == null) return
+        if (ui.busy || ui.profile != null || ui.localRemovalPending || configured == null) return
         if (!verifiedCalendarAssociation(app)) {
             ui = CalendarNativeAccountUi(message = "Account linking needs a verified app link. Calendar still works offline.")
             return
@@ -115,7 +117,8 @@ internal class CalendarNativeAccountOwner(private val app: Application) : Androi
             } catch (_: Exception) {
                 awaitingBrowser = false
                 bridge?.cancelPending()
-                publish(null, "Couldn’t start account linking. Your Calendar is unchanged.")
+                publish(null, "Couldn’t start account linking. Your Calendar is unchanged.",
+                    localRemovalPending = bridge?.hasPendingRemoval() == true)
             }
         }
     }
@@ -130,14 +133,15 @@ internal class CalendarNativeAccountOwner(private val app: Application) : Androi
                 publish(null, "Account linking wasn’t completed. You can keep using Calendar offline.")
             } else {
                 val linked = service.finishLink(data)
-                publish(linked, if (linked == null) "Account linking wasn’t completed. Calendar is unchanged." else null)
+                publish(linked, if (linked == null) "Account linking wasn’t completed. Calendar is unchanged." else null,
+                    localRemovalPending = service.hasPendingRemoval())
             }
         }
     }
 
     /** Only the confirmed user action calls unlink; no revocation on startup, expiry, or navigation. */
     fun unlink() {
-        if (ui.busy || ui.profile == null || configured == null) return
+        if (ui.busy || (ui.profile == null && !ui.localRemovalPending) || configured == null) return
         stateVersion++
         ui = ui.copy(busy = true, message = null)
         scope.launch {
@@ -148,19 +152,19 @@ internal class CalendarNativeAccountOwner(private val app: Application) : Androi
                     GrapseeUnlinkResult.RemovedLocallyOnly ->
                         publish(null, "Account removed on this device. Grapsee couldn’t confirm online revocation.")
                     GrapseeUnlinkResult.CouldNotConfirmLocalRemoval ->
-                        publish(service.currentProfile(), "Couldn’t confirm account removal. Please try again.")
+                        publish(null, "Couldn’t confirm account removal. Please try again.", localRemovalPending = true)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                publish(service.currentProfile(), "Couldn’t finish account removal. Please try again.")
+                publish(null, "Couldn’t finish account removal. Please try again.", localRemovalPending = true)
             }
         }
     }
 
-    private fun publish(profile: GrapseeAccountProfile?, message: String? = null) {
-        val active = profile?.takeIf { it.expiryMillis > System.currentTimeMillis() }
-        ui = CalendarNativeAccountUi(verifiedCalendarAssociation(app), active, message = message)
+    private fun publish(profile: GrapseeAccountProfile?, message: String? = null, localRemovalPending: Boolean = false) {
+        val active = profile?.takeUnless { localRemovalPending }?.takeIf { it.expiryMillis > System.currentTimeMillis() }
+        ui = CalendarNativeAccountUi(verifiedCalendarAssociation(app), active, message = message, localRemovalPending = localRemovalPending)
         expiry?.cancel()
         expiry = active?.let {
             scope.launch {

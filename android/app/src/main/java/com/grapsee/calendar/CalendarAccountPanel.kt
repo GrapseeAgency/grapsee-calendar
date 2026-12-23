@@ -40,6 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 
 internal val LocalCalendarAccountNavigation = staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -69,6 +72,7 @@ private enum class CalendarAccountTopic(val title: String, val explanation: Stri
     Invitations("Auto-Accept Invitations", "Calendar does not read your GrapMail inbox or automatically accept invitations. Use Export & Backup to choose an .ics file and review the events before importing."),
     Frequency("Sync Frequency", "There is no cloud sync schedule for this calendar. Local edits are saved when you confirm them."),
     WiFi("Sync Over Wi-Fi Only", "Calendar is not transferring data in the background. There is no Wi-Fi sync preference to set."),
+    Preview("Isolated Calendar preview", "This sample has its own saved settings and events. Open the normal Grapsee Calendar app for real notification permission and account operations. No account was opened from this preview."),
     NoBrowser("Could not open GrapMail", "No available browser opened this page. Your calendar is unchanged and works without GrapMail."),
 }
 
@@ -91,6 +95,7 @@ internal fun CalendarAccountPanel(
     onPanelOpened: () -> Unit = {},
     onNativeLink: () -> Unit = {},
     onNativeUnlink: () -> Unit = {},
+    previewMode: Boolean = false,
 ) {
     val context = LocalContext.current
     var topicKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -98,13 +103,26 @@ internal fun CalendarAccountPanel(
     LaunchedEffect(Unit) { onPanelOpened() }
     fun explain(topic: CalendarAccountTopic) { topicKey = topic.name }
     fun open(page: CalendarAccountWebPage) {
+        if (previewMode) { explain(CalendarAccountTopic.Preview); return }
         if (!(onOpenWebsite?.invoke(page) ?: openCalendarAccountWebsite(context,page))) {
             explain(CalendarAccountTopic.NoBrowser)
         }
     }
-    BackHandler(topicKey==null && !confirmUnlink,onBack)
     val profile = native.profile
-    val isDark = calendarDarkTheme()
+    val canRemove = !previewMode && (profile != null || native.localRemovalPending)
+    LaunchedEffect(canRemove) { if (!canRemove) confirmUnlink = false }
+    BackHandler(topicKey==null && !(confirmUnlink && canRemove),onBack)
+    var deliveryAllowed by remember { mutableStateOf(!previewMode && noticePermissionGranted(context)) }
+    DisposableEffect(context,previewMode) {
+        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) deliveryAllowed=!previewMode && noticePermissionGranted(context)
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    val palette = calendarSurfaceColors()
+    val isDark = palette.dark
     val clock = if (workspace.clock24) "24-hour" else "12-hour"
     val visibleIds=workspace.calendars.filter { calendar ->
         calendar.id !in workspace.hidden &&
@@ -112,7 +130,9 @@ internal fun CalendarAccountPanel(
                 ?.calendarIds?.contains(calendar.id)!=false)
     }
     val localAlert=when {
+        previewMode -> "Preview only"
         !workspace.notice.localEnabled -> "Alerts off"
+        !deliveryAllowed -> "Device blocked"
         workspace.notice.firstLead==null -> "No first alert"
         workspace.notice.firstLead==0 -> "At event time"
         else -> "${workspace.notice.firstLead} min before"
@@ -124,7 +144,7 @@ internal fun CalendarAccountPanel(
         "google"->"Google Maps";"osm"->"OpenStreetMap";else->"Device maps"
     }
     val week=if(workspace.startOnSunday) "Sunday start" else "Monday start"
-    Column(Modifier.fillMaxSize().background(TactileIvory).windowInsetsPadding(WindowInsets.safeDrawing)
+    Column(Modifier.fillMaxSize().background(palette.page).windowInsetsPadding(WindowInsets.safeDrawing)
         .testTag("calendar-account-panel")) {
         Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=5.dp),
             verticalAlignment=Alignment.CenterVertically) {
@@ -134,7 +154,7 @@ internal fun CalendarAccountPanel(
             AccountIconAction("About accounts and local Calendar",TactileGlyph.Info,{explain(CalendarAccountTopic.Guest)})
         }
         HorizontalDivider(thickness=.7.dp,color=TactileBorder)
-        Box(Modifier.fillMaxWidth().weight(1f).background(TactileCream),contentAlignment=Alignment.TopCenter) {
+        Box(Modifier.fillMaxWidth().weight(1f).background(palette.agenda),contentAlignment=Alignment.TopCenter) {
             Column(Modifier.widthIn(max=560.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal=12.dp,vertical=13.dp),
                 verticalArrangement=Arrangement.spacedBy(15.dp)) {
@@ -145,10 +165,14 @@ internal fun CalendarAccountPanel(
                                 contentAlignment=Alignment.Center) { AccountMailGlyph(TactileCobalt) }
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                                 Text("GrapMail account",color=TactileInk,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.SemiBold)
+                                if(previewMode) Text("Isolated preview · No account or device alerts",color=TactileCobalt,
+                                    fontSize=11.sp,lineHeight=15.sp,fontWeight=FontWeight.Medium)
                                 Text(
                                     if (profile != null) listOfNotNull(profile.displayName, profile.email)
                                         .distinct().joinToString(" · ").ifBlank { "Account linked" }
-                                    else if (native.available) "Calendar is not linked. Link your GrapMail identity only, or keep using Calendar offline."
+                                    else if (native.localRemovalPending) "Account removal could not be confirmed. Use Calendar offline and try removing the saved link again."
+                                    else if (previewMode) "Sample data and settings stay here. Use the normal Calendar launcher for real alerts and account access."
+                                    else if (native.available) "Calendar is not linked. Link your Grapsee identity, or keep using Calendar offline."
                                     else "Calendar is not linked. Keep using it offline, or open GrapMail to use your mailbox in your browser.",
                                     color=TactileMuted,fontSize=12.sp,lineHeight=17.sp)
                                 if (profile != null) Text("Identity linked only. Events remain local.",
@@ -159,25 +183,25 @@ internal fun CalendarAccountPanel(
                             Text(it, modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                                 color = TactileMuted, fontSize = 12.sp, lineHeight = 17.sp)
                         }
-                        if (native.available && profile == null) {
+                        if (!previewMode && native.available && profile == null && !native.localRemovalPending) {
                             Box(Modifier.fillMaxWidth().heightIn(min=47.dp).clip(RoundedCornerShape(9.dp))
                                 .background(TactilePrimary).testTag("account-link-native")
                                 .clickable(enabled=!native.busy, role=Role.Button, onClick=onNativeLink)
                                 .padding(horizontal=10.dp,vertical=8.dp),contentAlignment=Alignment.Center) {
                                 Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                                    Text(if (native.busy) "Waiting for account linking…" else "Link GrapMail account",
+                                    Text(if (native.busy) "Waiting for account linking…" else "Link Grapsee identity",
                                         color=TactileOnPrimary,fontSize=13.5.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold)
                                     Text("Identity only. Calendar events stay on this device.",color=TactileOnPrimary,
                                         fontSize=11.sp,lineHeight=15.sp,textAlign=TextAlign.Center)
                                 }
                             }
                         }
-                        if (profile != null) {
+                        if (canRemove) {
                             Box(Modifier.fillMaxWidth().heightIn(min=44.dp).clip(RoundedCornerShape(9.dp))
                                 .border(.7.dp,TactileBorder,RoundedCornerShape(9.dp)).testTag("account-unlink-native")
                                 .clickable(enabled=!native.busy, role=Role.Button) { confirmUnlink = true }
                                 .padding(horizontal=10.dp,vertical=8.dp),contentAlignment=Alignment.Center) {
-                                Text(if (native.busy) "Removing account…" else "Unlink account",
+                                Text(if (native.busy) "Removing account…" else if(native.localRemovalPending) "Retry account removal" else "Unlink account",
                                     color=TactileCobalt,fontSize=13.5.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold)
                             }
                         }
@@ -191,7 +215,7 @@ internal fun CalendarAccountPanel(
                                     Text("Sign in to GrapMail in browser",color=TactileOnPrimary,fontSize=13.5.sp,lineHeight=18.sp,
                                         fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
                                 }
-                                Text(if(profile==null) "Browser access • Calendar stays unlinked" else "Browser access • Calendar link unchanged",
+                                Text(if(previewMode) "Unavailable in preview" else if(profile==null) "Browser access • Calendar stays unlinked" else "Browser access • Calendar link unchanged",
                                     color=TactileOnPrimary,fontSize=11.sp,
                                     lineHeight=14.sp,textAlign=TextAlign.Center)
                             }
@@ -245,8 +269,8 @@ internal fun CalendarAccountPanel(
             }
         }
     }
-    if (confirmUnlink && profile != null) {
-        TactileAlert(onDismissRequest = { confirmUnlink = false }, title = { Text("Unlink GrapMail account?") },
+    if (confirmUnlink && canRemove) {
+        TactileAlert(onDismissRequest = { confirmUnlink = false }, title = { Text("Remove Grapsee identity?") },
             text = { Text("Removes this account from Calendar and asks Grapsee to revoke the link when online. Your events, settings and browser sign-in stay unchanged.") },
             dismissButton = { TactileAction("Cancel", { confirmUnlink = false }) },
             confirmButton = { TactileAction("Unlink", { confirmUnlink = false; onNativeUnlink() }, primary = true) })
@@ -277,7 +301,7 @@ private fun AccountIconAction(title:String, icon:TactileGlyph, onClick:()->Unit)
 @Composable
 private fun AccountCard(content:@Composable ColumnScope.()->Unit) {
     Column(Modifier.fillMaxWidth().shadow(1.dp,accountShape).clip(accountShape)
-        .background(TactileIvory).border(.7.dp,TactileBorder,accountShape),content=content)
+        .background(calendarSurfaceColors().card).border(.7.dp,TactileBorder,accountShape),content=content)
 }
 
 @Composable

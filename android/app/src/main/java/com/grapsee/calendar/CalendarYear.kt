@@ -42,11 +42,11 @@ internal fun CalendarYear(
 ) {
     val year = day.year
     val locale = Locale.getDefault()
-    val dark = calendarDarkTheme()
-    val paper = if (dark) Color(0xff17191d) else Color(0xfffaf9f4)
-    val ink = if (dark) Color(0xfff2f1ec) else Color(0xff161714)
-    val muted = if (dark) Color(0xffc5c4bd) else Color(0xff5d5a53)
-    val border = if (dark) Color(0xff40434a) else Color(0xffddd9d1)
+    val c = calendarSurfaceColors()
+    val paper = c.page
+    val ink = c.ink
+    val muted = c.secondary
+    val border = c.border
     val count = remember(entries, year) { entries.filter { it.day.year == year }.distinctBy { it.sourceOccurrenceKey }.size }
     val byDay = remember(entries, year) {
         entries.asSequence().filter { it.day.year == year }.groupBy { it.day }
@@ -118,12 +118,12 @@ internal fun CalendarYear(
                                                             .height((14f * scale * fontScale.coerceAtLeast(1f)).dp)
                                                             .fillMaxWidth()
                                                             .padding(horizontal = 0.6.dp)
-                                                            .then(if (selected) Modifier.background(Color(0xff426ed1), RoundedCornerShape(3.5.dp)) else Modifier),
+                                                            .then(if (selected) Modifier.background(c.primary, RoundedCornerShape(3.5.dp)) else Modifier),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         Text(
                                                             n.toString(),
-                                                            color = if (selected) Color.White else ink,
+                                                            color = if (selected) c.onPrimary else ink,
                                                             fontSize = 10.2.sp, lineHeight = 12.sp, letterSpacing = 0.sp,
                                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                                             maxLines = 1,

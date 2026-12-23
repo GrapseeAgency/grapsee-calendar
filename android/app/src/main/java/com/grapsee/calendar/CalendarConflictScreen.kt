@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -162,16 +163,13 @@ private data class ConflictColors(
     val amber: Color, val amberBorder: Color, val amberInk: Color, val rose: Color, val blue: Color,
     val blueCard: Color, val blueBorder: Color, val profile: Color, val warmStripe: Color, val warning: Color,
 )
-private val conflictLight = ConflictColors(
-    Color(0xfffaf9f4), Color(0xfff8f5ef), Color(0xfffcfbf7), Color(0xffdedad3), Color(0xff171815), Color(0xff57564f),
-    Color(0xfffff2d2), Color(0xffddba65), Color(0xff7d452e), Color(0xfff8e0d6), Color(0xff2e60d5),
-    Color(0xffeaf0fc), Color(0xff9ca7bd), Color(0xffdcd4c7), Color(0xffdb664d), Color(0xffe6a53b),
-)
-private val conflictDark = ConflictColors(
-    Color(0xff17191d), Color(0xff1e2025), Color(0xff26292f), Color(0xff41454d), Color(0xfff2f1ec), Color(0xffc8c6be),
-    Color(0xff3c3223), Color(0xff8b703b), Color(0xffffcf84), Color(0xff4b302b), Color(0xff315fd0),
-    Color(0xff25334b), Color(0xff667896), Color(0xff454138), Color(0xffe98268), Color(0xffeab565),
-)
+@Composable private fun conflictColors(): ConflictColors {
+    val c=calendarSurfaceColors()
+    return ConflictColors(c.page,c.agenda,c.card,c.border,c.ink,c.secondary,
+        c.warning.copy(alpha=.16f).compositeOver(c.card),c.warning,c.ink,
+        c.error.copy(alpha=.17f).compositeOver(c.card),c.primary,
+        c.todaySurface,c.selectedLine,c.avatarSurface,c.error,c.warning)
+}
 private val conflictMargin = 13.5.dp
 private val conflictCard = RoundedCornerShape(10.dp)
 private val conflictDate = DateTimeFormatter.ofPattern("EEEE, MMM d, uuuu")
@@ -213,6 +211,8 @@ private fun visibleConflictRange(span: ConflictSpan, day: LocalDate, zone: ZoneI
 
 @Composable
 private fun ConflictGlyph(kind: String, color: Color, modifier: Modifier = Modifier) {
+    val theme = calendarSurfaceColors()
+    val warningInk = if(theme.dark) theme.page else theme.onPrimary
     Canvas(modifier.size(17.dp)) {
         val u = size.minDimension / 24
         fun pt(x: Float, y: Float) = Offset(x * u, y * u)
@@ -237,8 +237,8 @@ private fun ConflictGlyph(kind: String, color: Color, modifier: Modifier = Modif
                     moveTo(12f*u, 2.5f*u); lineTo(22f*u, 20f*u); lineTo(2f*u, 20f*u); close()
                 }
                 drawPath(triangle, color)
-                drawLine(Color.White, pt(12f,8f), pt(12f,13f), hair, StrokeCap.Round)
-                drawCircle(Color.White, 0.9f * u, pt(12f,16.2f))
+                drawLine(warningInk, pt(12f,8f), pt(12f,13f), hair, StrokeCap.Round)
+                drawCircle(warningInk, 0.9f * u, pt(12f,16.2f))
             }
             else -> {
                 val bolt = Path().apply {
@@ -263,9 +263,7 @@ internal fun CalendarConflictScreen(
     preview: CalendarConflictPreview, events: List<Entry>, onClose: () -> Unit, onSettings: () -> Unit,
     onMove: (Int) -> Unit, onFind: () -> Unit, onKeep: () -> Unit,
 ) {
-    val base = if(calendarDarkTheme()) conflictDark else conflictLight
-    val colors = base.copy(page=TactileIvory,well=TactileCream,card=TactileIvory,
-        border=TactileBorder,ink=TactileInk,muted=TactileMuted,blue=TactilePrimary)
+    val colors = conflictColors()
     val draft = preview.occurrence
     val workspace = LocalCalendarWorkspace.current
     val clock24 = workspace.clock24
@@ -548,6 +546,6 @@ private fun ConflictFooterButton(text: String, colors: ConflictColors, primary: 
         .then(if (!primary) Modifier.border(0.75.dp, colors.border, shape) else Modifier)
         .clickable(role = Role.Button, onClick = onClick).testTag(tag)
         .padding(horizontal = 7.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        ConflictLabel(text, if (primary) Color.White else colors.ink, strong = true, size = 12, align = TextAlign.Center)
+        ConflictLabel(text, if (primary) calendarSurfaceColors().onPrimary else colors.ink, strong = true, size = 12, align = TextAlign.Center)
     }
 }

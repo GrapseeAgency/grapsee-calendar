@@ -51,6 +51,7 @@ internal data class CalendarWorkspace(
     val eventTypography: String = "standard",
     val monthGridStyle: String = "dots",
     val colorPalette: String = "classic",
+    val defaultTimeZoneId: String? = null,
 ) {
     fun bucket(id: String) = calendars.firstOrNull { it.id == id } ?: defaultCalendarBuckets.first()
     fun shows(event: Entry): Boolean {
@@ -63,11 +64,8 @@ internal data class CalendarWorkspace(
 internal val LocalCalendarWorkspace = staticCompositionLocalOf { CalendarWorkspace() }
 
 @Composable
-internal fun calendarDarkTheme(): Boolean = when (LocalCalendarWorkspace.current.theme) {
-    "light" -> false
-    "dark" -> true
-    else -> isSystemInDarkTheme()
-}
+internal fun calendarDarkTheme(): Boolean =
+    calendarAppearanceIsDark(LocalCalendarWorkspace.current.theme, isSystemInDarkTheme())
 
 internal fun weekStart(day: LocalDate, sunday: Boolean): LocalDate =
     day.minusDays((if (sunday) day.dayOfWeek.value % 7 else day.dayOfWeek.value - 1).toLong())
@@ -143,6 +141,7 @@ internal object CalendarWorkspaceCodec {
             .put("defaultCalendar", next.defaultCalendarId).put("weekNumbers", next.showWeekNumbers)
             .put("notice", notification(next.notice))
             .put("autoBackup",next.autoBackup)
+            .put("defaultTimeZoneId", next.defaultTimeZoneId ?: JSONObject.NULL)
             .put("eventTypography",next.eventTypography).put("monthGridStyle",next.monthGridStyle).put("colorPalette",next.colorPalette)
             .put("links",JSONObject().put("video",next.links.videoProvider).put("map",next.links.mapProvider)
                 .put("suggest",next.links.locationSuggestions).put("locationLink",next.links.showLocationLink)
@@ -186,6 +185,8 @@ internal object CalendarWorkspaceCodec {
             eventTypography=json.preference("eventTypography","standard"),
             monthGridStyle=json.preference("monthGridStyle","dots"),
             colorPalette=json.preference("colorPalette","classic"),
+            defaultTimeZoneId=if(json.isNull("defaultTimeZoneId"))null else
+                (json.get("defaultTimeZoneId") as? String ?: error("Invalid default time zone.")),
         ).also(::validate)
     }
     private fun validate(state: CalendarWorkspace) {
@@ -193,6 +194,7 @@ internal object CalendarWorkspaceCodec {
         val focusIds = state.focusSets.map { it.id }.toSet()
         require(defaultCalendarBuckets.all { it.id in ids } && state.calendars.size == ids.size && ids.size <= 100)
         require(state.defaultCalendarId in ids && state.hidden.all { it in ids })
+        state.defaultTimeZoneId?.let(::calendarZone)
         require(state.links.videoProvider in setOf("google","zoom","teams","manual"))
         require(state.links.mapProvider in setOf("system","google","osm"))
         require(state.links.recentVenues.size<=30 && state.links.recentVenues.all{it.isNotBlank()&&it.length<=240})

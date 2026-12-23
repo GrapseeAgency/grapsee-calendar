@@ -20,7 +20,9 @@ internal fun configuredCalendarIdentity(enabled: Boolean, publicClientId: String
         "RS256", CALENDAR_ANDROID_CALLBACK, publicClientId).validated()
 }
 
-private fun callbackMatches(raw: String, pending: CalendarPendingIdentity, now: Long): Boolean =
+private data class CheckedIdentityCallback(val code: String?)
+
+private fun checkedCallback(raw: String, pending: CalendarPendingIdentity, now: Long): CheckedIdentityCallback? =
     runCatching {
         require(raw.length in 1..4096 && raw.none { it.code !in 33..126 })
         require(now in pending.createdAtEpochSeconds until pending.deadlineEpochSeconds)
@@ -42,26 +44,30 @@ private fun callbackMatches(raw: String, pending: CalendarPendingIdentity, now: 
         } else {
             require(parameters["error"]?.matches(Regex("[A-Za-z0-9_]{1,80}")) == true)
         }
-        true
-    }.getOrDefault(false)
+        CheckedIdentityCallback(code)
+    }.getOrNull()
 
 /** Accept an exact one-time raw callback before handing it to AppAuth. Nothing persists or logs the URI. */
 internal class CalendarRawCallbackGate {
     private var expected: CalendarPendingIdentity? = null
     private var forwarded = false
+    private var forwardedCode: String? = null
 
     @Synchronized
     fun reserve(pending: CalendarPendingIdentity): Boolean {
         if (expected != null) return false
         expected = pending
         forwarded = false
+        forwardedCode = null
         return true
     }
 
     @Synchronized
     fun forward(raw: String, nowEpochSeconds: Long): Boolean {
         val pending = expected ?: return false
-        if (forwarded || !callbackMatches(raw, pending, nowEpochSeconds)) return false
+        if (forwarded) return false
+        val checked = checkedCallback(raw, pending, nowEpochSeconds) ?: return false
+        forwardedCode = checked.code
         forwarded = true
         return true
     }
@@ -70,9 +76,14 @@ internal class CalendarRawCallbackGate {
     fun didForward(requestId: String): Boolean = expected?.requestId == requestId && forwarded
 
     @Synchronized
+    fun matchesForwardedCode(requestId: String, code: String?): Boolean =
+        expected?.requestId == requestId && forwarded && code != null && code == forwardedCode
+
+    @Synchronized
     fun clear(requestId: String) {
         if (expected?.requestId != requestId) return
         expected = null
         forwarded = false
+        forwardedCode = null
     }
 }
