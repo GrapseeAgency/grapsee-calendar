@@ -35,6 +35,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,10 +43,12 @@ open class MainActivity : ComponentActivity() {
     // In-process instrumentation can use an isolated calendar and deterministic date.
     internal companion object {
         @Volatile var todayProvider: () -> LocalDate = { LocalDate.now() }
+        @Volatile var minuteProvider: () -> Int = { LocalTime.now().let { it.hour * 60 + it.minute } }
         @Volatile var storeProvider: (Context) -> Store = { Store(it) }
     }
 
     protected open fun calendarDate(): LocalDate = todayProvider()
+    protected open fun calendarMinute(): Int = minuteProvider()
     protected open fun calendarStore(context: Context): Store = storeProvider(context)
     protected open fun loadCalendar(store: Store): List<Entry> = store.load()
 
@@ -66,7 +69,7 @@ open class MainActivity : ComponentActivity() {
                         surface = Color(0xfffaf9f4),
                     )
             MaterialTheme(colorScheme = colors) {
-                CalendarScreen(::calendarDate, ::calendarStore, ::loadCalendar)
+                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar)
             }
         }
     }
@@ -80,6 +83,7 @@ private fun clock(m: Int) =
 @Composable
 private fun CalendarScreen(
     initialDate: () -> LocalDate,
+    clockMinute: () -> Int,
     openStore: (Context) -> Store,
     loadEvents: (Store) -> List<Entry>,
 ) {
@@ -93,9 +97,25 @@ private fun CalendarScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var today by remember { mutableStateOf(initialDate()) }
+    var nowMinute by remember { mutableIntStateOf(clockMinute()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            today = initialDate()
+            nowMinute = clockMinute()
+            delay(15_000)
+        }
+    }
     var dayKey by rememberSaveable { mutableStateOf(today.toString()) }
     val day = LocalDate.parse(dayKey)
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftDayKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftMinute by rememberSaveable { mutableStateOf<Int?>(null) }
+    fun newDraft(target: LocalDate, minute: Int?) {
+        if (!ready || busy) return
+        draftDayKey = target.toString()
+        draftMinute = minute?.coerceIn(0, 1438)
+        editing = "new"
+    }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(retry) {
         ready = false
@@ -159,11 +179,14 @@ private fun CalendarScreen(
         busy = busy,
         onChooseDay = { dayKey = it.toString() },
         onToday = {
-            today = MainActivity.todayProvider()
+            today = initialDate()
+            nowMinute = clockMinute()
             dayKey = today.toString()
         },
-        onNew = { if (ready && !busy) editing = "new" },
+        onNew = { newDraft(day, null) },
         onOpen = { if (ready && !busy) editing = it.id },
+        currentMinute = nowMinute,
+        onNewAt = ::newDraft,
     )
     val editId = editing
     if (ready && editId != null) {
@@ -172,7 +195,7 @@ private fun CalendarScreen(
             key(editId) {
                 EventEditor(
                     event,
-                    day,
+                    if (editId == "new") draftDayKey?.let { LocalDate.parse(it) } ?: day else day,
                     busy,
                     { if (!busy) editing = null },
                     { e ->
@@ -184,6 +207,7 @@ private fun CalendarScreen(
                     { removing = event?.id },
                     exportWriting = exportWriting,
                     onDocumentChosen = ::acceptExport,
+                    suggestedMinute = draftMinute.takeIf { editId == "new" },
                 )
             }
     }
@@ -239,14 +263,17 @@ private fun EventEditor(
     delete: () -> Unit,
     exportWriting: Boolean,
     onDocumentChosen: (Uri?, ByteArray?) -> Unit,
+    suggestedMinute: Int? = null,
 ) {
     val ctx = LocalContext.current
     var title by rememberSaveable { mutableStateOf(event?.title ?: "") }
     var notes by rememberSaveable { mutableStateOf(event?.notes ?: "") }
     var date by rememberSaveable { mutableStateOf((event?.day ?: selectedDay).toString()) }
-    var allDay by rememberSaveable { mutableStateOf(event?.start == null) }
-    var start by rememberSaveable { mutableIntStateOf(event?.start ?: 540) }
-    var end by rememberSaveable { mutableIntStateOf(event?.end ?: 600) }
+    var allDay by rememberSaveable { mutableStateOf(event?.start == null && suggestedMinute == null) }
+    var start by rememberSaveable { mutableIntStateOf(event?.start ?: suggestedMinute ?: 540) }
+    var end by rememberSaveable {
+        mutableIntStateOf(event?.end ?: suggestedMinute?.let { (it + 60).coerceAtMost(1439) } ?: 600)
+    }
     var category by rememberSaveable { mutableStateOf(event?.category ?: EventCategory.GENERAL) }
     var categoryMenu by remember { mutableStateOf(false) }
     var warning by rememberSaveable { mutableStateOf<String?>(null) }

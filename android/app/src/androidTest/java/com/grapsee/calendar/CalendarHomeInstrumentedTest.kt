@@ -154,6 +154,84 @@ class CalendarHomeInstrumentedTest {
         }
     }
 
+    @Test
+    fun scheduleViewsFromCalendarSwitcher() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val name = "timeline-test-${UUID.randomUUID()}.json"
+        val isolated = File(context.noBackupFilesDir, name)
+        check(!isolated.exists())
+        val store = Store(context, name)
+        val originalClock = MainActivity.todayProvider
+        val originalMinute = MainActivity.minuteProvider
+        val originalStore = MainActivity.storeProvider
+        fun capture(screen: String) {
+            compose.waitForIdle()
+            val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                val pictures = requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES))
+                val image = File(pictures, "calendar-$screen-android.png")
+                image.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                assertTrue(image.length() > 0)
+            } finally { bitmap.recycle() }
+        }
+
+        try {
+            store.save(schedulePreviewEntries())
+            MainActivity.todayProvider = { schedulePreviewDate }
+            MainActivity.minuteProvider = { 624 }
+            MainActivity.storeProvider = { Store(it, name) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("Morning Review & Plan").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("day-tab").performClick().assertIsSelected()
+                compose.onNodeWithTag("calendar-timeline-day").assertIsDisplayed()
+                compose.onNodeWithTag("timeline-all-day-timelines-all-day").assertIsDisplayed()
+                compose.onNodeWithTag("timeline-event-sample-morning").assertIsDisplayed()
+                capture("day")
+
+                compose.onNodeWithTag("timeline-event-sample-morning").performClick()
+                compose.onNodeWithText("Edit event").assertIsDisplayed()
+                compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithTag("three-day-tab").performClick().assertIsSelected()
+                compose.onNodeWithTag("calendar-timeline-three-day").assertIsDisplayed()
+                compose.onNodeWithTag("timeline-all-day-timelines-iteration").assertIsDisplayed()
+                compose.onNodeWithTag("timeline-event-sample-weekly-build").assertIsDisplayed()
+                capture("three-day")
+
+                compose.onNodeWithTag("week-tab").performClick().assertIsSelected()
+                compose.onNodeWithTag("calendar-timeline-week").assertIsDisplayed()
+                compose.onNodeWithTag("timeline-event-timelines-planning").assertIsDisplayed()
+                capture("week")
+
+                compose.onNodeWithTag("year-tab").performClick().assertIsSelected()
+                compose.onNodeWithTag("calendar-year").assertIsDisplayed()
+                compose.onNodeWithTag("year-month-4").assertIsDisplayed()
+                capture("year")
+                compose.onNodeWithTag("year-month-1").performClick()
+                compose.onNodeWithText("January 2027").assertIsDisplayed()
+                compose.onNodeWithText("Month").assertIsSelected()
+                compose.onNodeWithTag("day-tab").performClick().assertIsSelected()
+                compose.onNodeWithTag("timeline-gap-slot-2027-01-12-810").performClick()
+                compose.onNodeWithText("New event").assertIsDisplayed()
+                compose.onNodeWithText("Starts:", substring = true).assertIsDisplayed()
+                compose.onNode(hasText("Title") and hasSetTextAction()).performTextInput("Sample timed addition")
+                compose.onNodeWithText("Save event").performClick()
+                compose.waitUntil(10_000) {
+                    store.load().any { event ->
+                        event.title == "Sample timed addition" && event.day == schedulePreviewDate && event.start == 810
+                    }
+                }
+            }
+        } finally {
+            MainActivity.todayProvider = originalClock
+            MainActivity.minuteProvider = originalMinute
+            MainActivity.storeProvider = originalStore
+            AtomicFile(isolated).delete()
+        }
+    }
+
     private fun event(id: String, name: String, date: LocalDate, start: Int, end: Int, notes: String,
         category: EventCategory) = Entry.create(name, date, start, end, notes, id, category)
 }

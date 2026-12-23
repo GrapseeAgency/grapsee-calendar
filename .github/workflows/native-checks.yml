@@ -48,6 +48,21 @@ jobs:
             ${{ runner.temp }}/calendar-visual/android-agenda.json
           if-no-files-found: error
           retention-days: 5
+      - name: Keep the synthetic Android schedule and year captures
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-time-views-android-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/android-day.png
+            ${{ runner.temp }}/calendar-visual/android-day.json
+            ${{ runner.temp }}/calendar-visual/android-three-day.png
+            ${{ runner.temp }}/calendar-visual/android-three-day.json
+            ${{ runner.temp }}/calendar-visual/android-week.png
+            ${{ runner.temp }}/calendar-visual/android-week.json
+            ${{ runner.temp }}/calendar-visual/android-year.png
+            ${{ runner.temp }}/calendar-visual/android-year.json
+          if-no-files-found: error
+          retention-days: 5
   ios:
     runs-on: macos-15
     timeout-minutes: 45
