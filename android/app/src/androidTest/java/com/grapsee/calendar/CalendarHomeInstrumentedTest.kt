@@ -101,6 +101,59 @@ class CalendarHomeInstrumentedTest {
         }
     }
 
+    @Test
+    fun agendaReferenceAndRealEntryPoints() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val isolatedName = "agenda-test-${UUID.randomUUID()}.json"
+        val fixtureFile = File(context.noBackupFilesDir, isolatedName)
+        check(!fixtureFile.exists())
+        val store = Store(context, isolatedName)
+        val originalClock = MainActivity.todayProvider
+        val originalStoreProvider = MainActivity.storeProvider
+        val day = LocalDate.of(2027, 1, 12)
+        try {
+            store.save(agendaPreviewEvents())
+            MainActivity.storeProvider = { Store(it, isolatedName) }
+            MainActivity.todayProvider = { day }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("Morning Review & Plan").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("agenda-tab").performClick().assertIsSelected()
+                compose.onNodeWithTag("agenda-list").assertIsDisplayed()
+                compose.onNodeWithTag("agenda-heading-2027-01-12").assertIsDisplayed()
+                compose.onNodeWithTag("agenda-heading-2027-01-13").assertIsDisplayed()
+                compose.onNodeWithText("4 events", substring = false).assertIsDisplayed()
+                compose.onNodeWithText("4 events • 4h 45m", substring = false).assertDoesNotExist()
+                compose.onNodeWithText("Weekly Build Review").assertIsDisplayed()
+                compose.onNodeWithText("Project Welcome Session").assertIsDisplayed()
+                compose.onNodeWithTag("agenda-add-event").assertIsDisplayed()
+                compose.waitForIdle()
+                val screen = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                val pictures = requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES))
+                val image = File(pictures, "calendar-agenda-android.png")
+                image.outputStream().use { assertTrue(screen.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                screen.recycle()
+                assertTrue(image.length() > 0)
+
+                compose.onNodeWithText("Weekly Build Review").performClick()
+                compose.onNodeWithText("Edit event").assertIsDisplayed()
+                compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithTag("agenda-add-event").performClick()
+                compose.onNodeWithText("New event", substring = false).assertIsDisplayed()
+                compose.onNode(hasText("Title") and hasSetTextAction()).performTextInput("Agenda test addition")
+                compose.onNodeWithText("Save event").performClick()
+                compose.waitUntil(10_000) { store.load().any { it.title == "Agenda test addition" && it.day == day } }
+                compose.onNodeWithTag("agenda-tab").assertIsSelected()
+            }
+        } finally {
+            MainActivity.todayProvider = originalClock
+            MainActivity.storeProvider = originalStoreProvider
+            AtomicFile(fixtureFile).delete()
+        }
+    }
+
     private fun event(id: String, name: String, date: LocalDate, start: Int, end: Int, notes: String,
         category: EventCategory) = Entry.create(name, date, start, end, notes, id, category)
 }

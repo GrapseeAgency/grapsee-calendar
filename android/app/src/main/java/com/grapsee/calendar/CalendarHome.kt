@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +45,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 private enum class CalendarMode(val label: String) {
     MONTH("Month"), AGENDA("Agenda"), DAY("Day"), THREE_DAY("3-Day"), WEEK("Week"), YEAR("Year")
@@ -81,6 +83,8 @@ private val floatingBlue = Brush.linearGradient(listOf(Color(0xff376ce6), Color(
 private val horizontalInset = 14.dp
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM uuuu")
 private val dateFormat = DateTimeFormatter.ofPattern("EEEE, MMMM d")
+private val fullDateFormat = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu")
+private val LAST_AGENDA_DAY = LocalDate.of(2100, 12, 31)
 private fun categoryColor(category: EventCategory): Color = when (category) {
     EventCategory.GENERAL -> Color(0xff92928f)
     EventCategory.WORK -> Color(0xff7292d5)
@@ -133,10 +137,11 @@ private fun Glyph(glyph: CalendarGlyph, tint: Color, modifier: Modifier = Modifi
     }
 }
 
+private fun eventCount(count: Int) = "$count " + if (count == 1) "event" else "events"
+
 private fun summary(entries: List<Entry>): String {
-    val count = entries.size
     val minutes = entries.sumOf { if (it.start != null && it.end != null) it.end - it.start else 0 }
-    return "$count " + (if (count == 1) "event" else "events") +
+    return eventCount(entries.size) +
         (if (minutes > 0) " • " + duration(minutes) else "")
 }
 
@@ -182,17 +187,25 @@ internal fun CalendarHome(
     val visible = remember(entries, hiddenCategories) {
         entries.filter { hiddenCategories and (1 shl it.category.ordinal) == 0 }
     }
-    val month = YearMonth.from(day)
     val period = when (mode) {
         CalendarMode.MONTH, CalendarMode.DAY -> day..day
-        CalendarMode.AGENDA -> month.atDay(1)..month.atEndOfMonth()
+        CalendarMode.AGENDA -> day..LAST_AGENDA_DAY
         CalendarMode.THREE_DAY -> day..day.plusDays(2)
         CalendarMode.WEEK -> day.sunday()..day.sunday().plusDays(6)
         CalendarMode.YEAR -> day.withDayOfYear(1)..LocalDate.of(day.year, 12, 31)
     }
-    val dayEvents = visible.filter { it.day in period }
-    val groups = if (mode == CalendarMode.YEAR) emptyMap() else dayEvents.groupBy { it.day }
+    val dayEvents = remember(visible, period, mode) {
+        val filtered = visible.filter { it.day in period }
+        if (mode == CalendarMode.AGENDA) filtered.sortedWith(Entry.order) else filtered
+    }
+    val groups = remember(dayEvents, mode) {
+        if (mode == CalendarMode.YEAR) emptyMap() else dayEvents.groupBy { it.day }
+    }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    fun rewindAgenda() {
+        if (mode == CalendarMode.AGENDA) scope.launch { listState.scrollToItem(0) }
+    }
     LaunchedEffect(day, mode) { listState.scrollToItem(0) }
     val previous = moveBy(day, mode, -1)
     val next = moveBy(day, mode, 1)
@@ -200,7 +213,10 @@ internal fun CalendarHome(
         val picker = DatePickerDialog(
             context,
             { _, year, m, date ->
-                LocalDate.of(year, m + 1, date).takeIf { it.supported() }?.let(onChooseDay)
+                LocalDate.of(year, m + 1, date).takeIf { it.supported() }?.let {
+                    onChooseDay(it)
+                    rewindAgenda()
+                }
             },
             day.year, day.monthValue - 1, day.dayOfMonth,
         )
@@ -225,6 +241,8 @@ internal fun CalendarHome(
                         .clickable(role = Role.Button) { openPicker() }
                         .semantics {
                             contentDescription = "Choose calendar date"
+                            if (mode == CalendarMode.AGENDA)
+                                stateDescription = "Showing ${day.format(fullDateFormat)} onward"
                             customActions = listOfNotNull(
                                 if (previous.supported()) CustomAccessibilityAction("Previous period") {
                                     onChooseDay(previous); true
@@ -237,7 +255,11 @@ internal fun CalendarHome(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (mode == CalendarMode.YEAR) day.year.toString() else day.format(monthFormat),
+                        when (mode) {
+                            CalendarMode.AGENDA -> "Agenda"
+                            CalendarMode.YEAR -> day.year.toString()
+                            else -> day.format(monthFormat)
+                        },
                         Modifier.weight(1f, fill = false), fontSize = 18.5.sp, lineHeight = 23.sp, letterSpacing = (-0.38).sp,
                         color = colors.ink, fontWeight = FontWeight.SemiBold,
                         maxLines = if (LocalDensity.current.fontScale > 1.25f) 2 else 1,
@@ -263,7 +285,10 @@ internal fun CalendarHome(
             }
             Box(
                 Modifier.padding(start = horizontalInset)
-                    .heightIn(min = 37.dp).clickable(role = Role.Button, onClick = onToday),
+                    .heightIn(min = 37.dp).clickable(role = Role.Button) {
+                        onToday()
+                        rewindAgenda()
+                    },
                 contentAlignment = Alignment.TopStart,
             ) {
                 Text(
@@ -285,7 +310,8 @@ internal fun CalendarHome(
                     val selectedMode = mode == candidate
                     Box(
                         Modifier.weight(1f).heightIn(min = if (compactLabels) 44.dp else 34.dp)
-                            .selectable(selectedMode, role = Role.Tab) { mode = candidate },
+                            .selectable(selectedMode, role = Role.Tab) { mode = candidate }
+                            .then(if (candidate == CalendarMode.AGENDA) Modifier.testTag("agenda-tab") else Modifier),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (selectedMode)
@@ -305,7 +331,11 @@ internal fun CalendarHome(
             HorizontalDivider(color = colors.border)
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(colors.agenda)) {
                 val cardScale = (maxWidth.value / 390f).coerceIn(1f, 1.12f)
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (mode == CalendarMode.AGENDA) Modifier.testTag("agenda-list") else Modifier),
+                ) {
                     if (mode == CalendarMode.MONTH) item {
                         MonthPlate(day, today, visible, colors, onChooseDay, previous, next)
                     }
@@ -324,7 +354,7 @@ internal fun CalendarHome(
                             }
                         }
                     }
-                    if (mode != CalendarMode.MONTH && mode != CalendarMode.YEAR) item {
+                    if (mode != CalendarMode.MONTH && mode != CalendarMode.YEAR && mode != CalendarMode.AGENDA) item {
                         Row(Modifier.fillMaxWidth().background(colors.page).padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically) {
@@ -332,10 +362,10 @@ internal fun CalendarHome(
                             TextButton(onClick = { onChooseDay(next) }, enabled = next.supported()) { Text("Next ›") }
                         }
                     }
-                    item {
+                    if (mode != CalendarMode.AGENDA) item {
                         val headline = when (mode) {
                             CalendarMode.MONTH, CalendarMode.DAY -> day.format(dateFormat) + (if (day == today) " • Today" else "")
-                            CalendarMode.AGENDA -> "Month agenda"
+                            CalendarMode.AGENDA -> mode.label
                             CalendarMode.THREE_DAY, CalendarMode.WEEK -> period.start.format(DateTimeFormatter.ofPattern("MMM d")) +
                                 " – " + period.endInclusive.format(DateTimeFormatter.ofPattern("MMM d"))
                             CalendarMode.YEAR -> "Year overview"
@@ -353,18 +383,30 @@ internal fun CalendarHome(
                     if (!ready || (dayEvents.isEmpty() && mode != CalendarMode.YEAR)) item {
                         val emptyShape = RoundedCornerShape(10.dp)
                         Column(
-                            Modifier.fillMaxWidth().padding(horizontal = horizontalInset)
-                                .background(colors.card, emptyShape).border(0.75.dp, colors.border, emptyShape)
+                            Modifier.fillMaxWidth().padding(
+                                start = horizontalInset, end = horizontalInset,
+                                top = if (mode == CalendarMode.AGENDA) 13.dp else 0.dp,
+                            ).background(colors.card, emptyShape).border(0.75.dp, colors.border, emptyShape)
                                 .padding(horizontal = 11.dp, vertical = 12.dp),
                         ) {
-                            Text(if (!ready) "Opening your calendar…" else "Nothing scheduled",
-                                color = colors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            if (ready) Text("Add an event when you have something to plan.",
-                                color = colors.secondary, fontSize = 10.5.sp, lineHeight = 15.sp)
+                            val emptyTitle = when {
+                                !ready -> "Opening your calendar…"
+                                mode == CalendarMode.AGENDA -> "No events from ${day.format(dateFormat)} onward"
+                                else -> "Nothing scheduled"
+                            }
+                            Text(emptyTitle, color = colors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            if (ready) Text(
+                                if (mode == CalendarMode.AGENDA) "Choose an earlier date to see past events."
+                                else "Add an event when you have something to plan.",
+                                color = colors.secondary, fontSize = 10.5.sp, lineHeight = 15.sp,
+                            )
                         }
                     }
-                    groups.forEach { (date, eventsOnDate) ->
-                        if (mode != CalendarMode.MONTH && mode != CalendarMode.DAY) item {
+                    groups.entries.forEachIndexed { index, (date, eventsOnDate) ->
+                        if (mode == CalendarMode.AGENDA) item(key = "agenda-heading-$date") {
+                            AgendaHeading(date, day.year, today, eventsOnDate.size, first = index == 0, colors = colors)
+                        }
+                        if (mode != CalendarMode.AGENDA && mode != CalendarMode.MONTH && mode != CalendarMode.DAY) item {
                             Text(date.format(dateFormat), Modifier.padding(start = horizontalInset, top = 7.dp, bottom = 8.dp)
                                 .semantics { heading() }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.secondary)
                         }
@@ -374,6 +416,7 @@ internal fun CalendarHome(
                                 reserveFloatingSpace = mode == CalendarMode.MONTH &&
                                     dayEvents.size <= 4 && event == eventsOnDate.last(),
                                 cardScale = cardScale,
+                                agenda = mode == CalendarMode.AGENDA,
                                 onOpen = { onOpen(event) },
                             )
                         }
@@ -398,13 +441,17 @@ internal fun CalendarHome(
                     Modifier.fillMaxWidth().heightIn(min = 34.dp).shadow(0.75.dp, shape).clip(shape)
                         .background(colors.addField).border(0.75.dp, colors.border, shape)
                         .clickable(enabled = ready && !busy, role = Role.Button, onClick = onNew)
+                        .then(if (mode == CalendarMode.AGENDA) Modifier.testTag("agenda-add-event") else Modifier)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(CalendarGlyph.ADD, colors.secondary, Modifier.size(14.dp))
                     Spacer(Modifier.width(9.dp))
-                    Text("Add event for ${day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}…",
-                        color = colors.secondary, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text(
+                        if (mode == CalendarMode.AGENDA) "Add event to Agenda…"
+                        else "Add event for ${day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}…",
+                        color = colors.secondary, fontSize = 12.sp, lineHeight = 16.sp,
+                    )
                 }
             }
         }
@@ -468,6 +515,24 @@ internal fun CalendarHome(
             text = { Text("Events are stored in this app and do not sync to Grapsee.") },
             confirmButton = { TextButton(onClick = { dialog = null }) { Text("Done") } },
         )
+    }
+}
+
+@Composable
+private fun AgendaHeading(
+    date: LocalDate, anchorYear: Int, today: LocalDate, count: Int, first: Boolean, colors: HomeColors,
+) {
+    val label = date.format(if (date.year == anchorYear) dateFormat else fullDateFormat) +
+        if (date == today) " • Today" else ""
+    Row(
+        Modifier.fillMaxWidth().testTag("agenda-heading-$date")
+            .padding(start = horizontalInset, end = horizontalInset, top = if (first) 12.dp else 5.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f).semantics { heading() }, color = colors.ink,
+            fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, lineHeight = 18.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(eventCount(count), color = colors.secondary, fontSize = 10.5.sp, lineHeight = 14.sp)
     }
 }
 
@@ -571,6 +636,7 @@ private fun EventCard(
     enabled: Boolean,
     reserveFloatingSpace: Boolean,
     cardScale: Float,
+    agenda: Boolean,
     onOpen: () -> Unit,
 ) {
     val shape = RoundedCornerShape(10.dp)
@@ -580,11 +646,12 @@ private fun EventCard(
     val notes = event.notes.lineSequence().firstOrNull().orEmpty()
     val details = listOf(event.category.label, notes).filter { it.isNotBlank() }.joinToString(" • ")
     val largeText = LocalDensity.current.fontScale > 1.30f
+    val cardHeight = if (agenda) 49 + (cardScale - 1f) * 35f else 52 + (cardScale - 1f) * 30f
     Row(
         Modifier.fillMaxWidth().padding(start = horizontalInset, end = horizontalInset, bottom = 8.dp)
             .shadow(1.dp, shape).clip(shape).background(colors.card).border(0.75.dp, colors.border, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onOpen)
-            .heightIn(min = (52 + (cardScale - 1f) * 30f).dp).padding(horizontal = 10.dp, vertical = 8.dp),
+            .heightIn(min = cardHeight.dp).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.width(if (largeText) 91.dp else 72.dp)) {
