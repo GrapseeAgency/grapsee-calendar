@@ -42,7 +42,7 @@ def test_id(tree):
             return
         key = node.get('nodeIdentifier','')
         if (node.get('nodeType') == 'Test Case' and
-                key.rstrip('()').endswith('CalendarJourneyUITests/testReferenceMonthHomeAndInteractions') and
+                key.rstrip('()').endswith('CalendarJourneyUITests/testCalendarHomeScreenshot') and
                 node.get('result') == 'Passed'):
             found.append(key)
         for child in node.get('children', []):

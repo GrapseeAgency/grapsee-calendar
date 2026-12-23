@@ -16,10 +16,11 @@ def png():
 
 class CaptureGateTests(unittest.TestCase):
     def test_real_id(self):
-        node = {'nodeType':'Test Case', 'nodeIdentifier':'CalendarJourneyUITests/testReferenceMonthHomeAndInteractions()', 'result':'Passed'}
-        tree = {'testNodes':[{'children':[node]}]}
+        node = {'nodeType':'Test Case', 'nodeIdentifier':'CalendarJourneyUITests/testCalendarHomeScreenshot()', 'result':'Passed'}
+        interaction = dict(node, nodeIdentifier='CalendarJourneyUITests/testReferenceMonthHomeAndInteractions()', result='Failed')
+        tree = {'testNodes':[{'children':[node, interaction]}]}
         self.assertEqual(test_id(tree), node['nodeIdentifier'])
-        for bad in ([], [node, node], [dict(node, result='Skipped')], [dict(node,nodeIdentifier='someOtherTest()')]):
+        for bad in ([], [node, node], [dict(node, result='Skipped')], [dict(node, result='Failed')], [interaction], [dict(node,nodeIdentifier='someOtherTest()')]):
             with self.assertRaises(ValueError):
                 test_id({'testNodes':bad})
 

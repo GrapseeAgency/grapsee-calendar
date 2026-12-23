@@ -35,12 +35,14 @@ xcodebuild -scheme "$scheme" -destination "$dest" -configuration Debug \
 xcrun xcresulttool get test-results summary --path "$temp/core.xcresult" >"$temp/summary.json"
 python3 "$root/scripts/ci/gate.py" ios "$temp/summary.json"
 
+ui_status=0
 xcodebuild -project "$root/ios/GrapseeCalendar.xcodeproj" -scheme GrapseeCalendar \
   -configuration Debug -destination "$dest" -derivedDataPath "$temp/app-build" \
   -parallel-testing-enabled NO -only-testing:GrapseeCalendarUITests/CalendarJourneyUITests \
-  -resultBundlePath "$temp/ui.xcresult" CODE_SIGNING_ALLOWED=NO test
-xcrun xcresulttool get test-results summary --path "$temp/ui.xcresult" >"$temp/ui-summary.json"
-python3 "$root/scripts/ci/gate.py" ios-ui "$temp/ui-summary.json"
+  -resultBundlePath "$temp/ui.xcresult" CODE_SIGNING_ALLOWED=NO test || ui_status=$?
+if (( ui_status != 0 )); then
+  echo "iOS UI suite reported exit $ui_status; checking the independent Home capture."
+fi
 
 # Export the deliberate synthetic fixture only. Never upload the XCUITest bundle
 # or the private source image; XCTest can also generate unrelated attachments.
@@ -58,3 +60,12 @@ print(next(d["name"] + " / " + runtime for runtime, group in devices.items()
 PY2
 )"
 python3 "$root/scripts/ci/screen_receipt.py" receipt "$visual/ios-home.png" --platform ios --device "$device"
+
+# Artifact readiness is independent of the interaction verdict. Set the flag
+# only after the dedicated capture test passes and both deliverables validate.
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  printf '%s\n' 'home_png_ready=true' >> "$GITHUB_OUTPUT"
+fi
+xcrun xcresulttool get test-results summary --path "$temp/ui.xcresult" >"$temp/ui-summary.json"
+python3 "$root/scripts/ci/gate.py" ios-ui "$temp/ui-summary.json"
+exit "$ui_status"

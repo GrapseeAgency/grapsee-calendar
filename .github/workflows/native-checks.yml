@@ -47,11 +47,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and launch the app, then run core and UI tests on an iPhone simulator
+        id: ios_checks
         shell: bash
         env:
           CALENDAR_VISUAL_DIR: ${{ runner.temp }}/calendar-visual
         run: bash scripts/ci/ios.sh
-      - name: Keep the synthetic iPhone Home capture and receipt
+      - name: Keep the passing synthetic iPhone Home capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.home_png_ready == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: calendar-home-ios-${{ github.sha }}

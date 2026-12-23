@@ -118,8 +118,29 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
-  func testReferenceMonthHomeAndInteractions() {
+  func testCalendarHomeScreenshot() {
     continueAfterFailure = false
+    let app = launchReferenceHome()
+    let selected = app.buttons["calendar.day.2027-01-12"]
+    let summary = app.staticTexts["calendar.summary"]
+    XCTAssertTrue(selected.waitForExistence(timeout: 8))
+    XCTAssertTrue(summary.waitForExistence(timeout: 8))
+    XCTAssertEqual(summary.label, "4 events • 4h 45m")
+    for title in ["Morning Review & Plan", "Prototype Walkthrough: Button States",
+                  "Midday music break", "Reading Hour: Color and Typography"] {
+      XCTAssertTrue(row(title, in: app).isHittable, "Agenda must show \(title) before capture")
+    }
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    let capture = XCTAttachment(
+      data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png"
+    )
+    capture.name = "calendar-home-reference-ios"
+    capture.lifetime = .keepAlways
+    add(capture)
+  }
+
+  @MainActor
+  private func launchReferenceHome() -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = UUID().uuidString
     app.launchEnvironment["GRAPSEE_CALENDAR_HOME_PREVIEW"] = "1"
@@ -128,6 +149,13 @@ final class CalendarJourneyUITests: XCTestCase {
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
     ]
     app.launch()
+    return app
+  }
+
+  @MainActor
+  func testReferenceMonthHomeAndInteractions() {
+    continueAfterFailure = false
+    let app = launchReferenceHome()
 
     let selected = app.buttons["calendar.day.2027-01-12"]
     let summary = app.staticTexts["calendar.summary"]
@@ -137,12 +165,6 @@ final class CalendarJourneyUITests: XCTestCase {
     XCTAssertTrue(row("Morning Review & Plan", in: app).isHittable)
     XCTAssertTrue(row("Reading Hour: Color and Typography", in: app).isHittable)
     XCTAssertTrue(app.buttons["calendar.new"].isHittable)
-    let capture = XCTAttachment(
-      data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png"
-    )
-    capture.name = "calendar-home-reference-ios"
-    capture.lifetime = .keepAlways
-    add(capture)
 
     app.buttons["calendar.day.2027-01-13"].tap()
     XCTAssertTrue(row("Work sample", in: app).waitForExistence(timeout: 8))
