@@ -81,8 +81,12 @@ final class CalendarJourneyUITests: XCTestCase {
     newEvent(in: app)
     XCTAssertFalse(app.buttons["calendar.export"].exists)
     enterTitle(savedTitle, in: app)
+    let hideKeyboard = app.buttons["calendar.editor.dismiss-keyboard"]
+    XCTAssertTrue(hideKeyboard.waitForExistence(timeout: 8))
+    hideKeyboard.tap()
     let notes = app.descendants(matching: .any).matching(identifier: "calendar.notes").firstMatch
-    for _ in 0..<3 where !notes.isHittable { app.swipeUp() }
+    let editorScroll = app.scrollViews.firstMatch
+    for _ in 0..<3 where !notes.isHittable { editorScroll.swipeUp() }
     XCTAssertTrue(notes.isHittable)
     notes.tap()
     notes.typeText("A fictional private note")
@@ -210,7 +214,11 @@ final class CalendarJourneyUITests: XCTestCase {
 
     app.buttons["calendar.mode.Day"].tap()
     XCTAssertFalse(selected.exists)
-    XCTAssertTrue(row("Morning Review & Plan", in: app).isHittable)
+    let dayEvent = timelineEvent("Morning Review & Plan", in: app)
+    let dayEventVisible = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: dayEvent
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [dayEventVisible], timeout: 8), .completed)
     app.buttons["calendar.mode.Month"].tap()
     XCTAssertTrue(selected.waitForExistence(timeout: 8))
 
@@ -361,7 +369,8 @@ final class CalendarJourneyUITests: XCTestCase {
     XCTAssertTrue(app.buttons["calendar.year.month.1"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["calendar.year.month.12"].isHittable)
     let summary = app.staticTexts["calendar.year.summary"]
-    XCTAssertTrue(summary.exists)
+    XCTAssertTrue(summary.waitForExistence(timeout: 8))
+    XCTAssertTrue(summary.isHittable, "Year count must be visible without scrolling before capture")
     XCTAssertTrue(summary.label.contains("20 events in 2027"))
     XCTAssertTrue(app.buttons["calendar.new"].isHittable)
     captureTimeline("calendar-year-reference-ios")
@@ -451,6 +460,36 @@ final class CalendarJourneyUITests: XCTestCase {
     detailEdit(in: app)
     XCTAssertTrue(app.textFields["calendar.title"].waitForExistence(timeout: 8))
     XCTAssertEqual(app.textFields["calendar.title"].value as? String, "Prototype Walkthrough: Button States")
+    XCTAssertTrue(app.staticTexts["Edit Event"].exists)
+    app.buttons["calendar.cancel"].tap()
+    closeDetail(in: app)
+
+    newEvent(in: app)
+    XCTAssertTrue(app.staticTexts["New Event"].waitForExistence(timeout: 8))
+    let standard = app.switches["calendar.editor.all-day"]
+    XCTAssertTrue(standard.waitForExistence(timeout: 8))
+    standard.tap()
+    XCTAssertEqual(standard.value as? String, "0")
+    app.buttons["calendar.editor.calendar.work"].tap()
+    enterTitle("Prototype Review: Interaction Notes", in: app)
+    hideEditorKeyboard(in: app)
+    let scroll = app.scrollViews.firstMatch
+    let location = app.textFields["calendar.editor.location"]
+    for _ in 0..<3 where !location.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(location.isHittable)
+    location.tap()
+    location.typeText("Sample Workshop")
+    hideEditorKeyboard(in: app)
+    let notes = app.descendants(matching: .any).matching(identifier: "calendar.notes").firstMatch
+    for _ in 0..<3 where !notes.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(notes.isHittable)
+    notes.tap()
+    notes.typeText("Compare the draft interactions and write a short review.")
+    hideEditorKeyboard(in: app)
+    let title = app.textFields["calendar.title"]
+    for _ in 0..<3 where !title.isHittable { scroll.swipeDown() }
+    XCTAssertTrue(title.isHittable)
+    XCTAssertEqual(title.value as? String, "Prototype Review: Interaction Notes")
     captureTimeline("calendar-editor-reference-ios")
   }
 
@@ -571,6 +610,12 @@ final class CalendarJourneyUITests: XCTestCase {
     let edit = app.buttons["calendar.detail.edit"]
     XCTAssertTrue(edit.waitForExistence(timeout: 8))
     edit.tap()
+  }
+  @MainActor
+  private func hideEditorKeyboard(in app: XCUIApplication) {
+    let hide = app.buttons["calendar.editor.dismiss-keyboard"]
+    XCTAssertTrue(hide.waitForExistence(timeout: 8))
+    hide.tap()
   }
   @MainActor
   private func closeDetail(in app: XCUIApplication) {

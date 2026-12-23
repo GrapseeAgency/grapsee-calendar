@@ -414,6 +414,9 @@ struct CalendarHome: View {
             onOpen: editEvent,
             onAdd: addTimedEvent
           ).id(mode)
+        } else if mode == .year {
+          // The year view scrolls its grid but keeps the result count with its footer.
+          content(viewportSize: viewportSize)
         } else {
           ScrollViewReader { proxy in
             ScrollView {
@@ -1357,16 +1360,18 @@ struct CalendarYearOverview: View {
       Days.calendar.date(from: DateComponents(year: year, month: $0, day: 1))
     }
     VStack(spacing: 0) {
-      LazyVGrid(columns: monthColumns, spacing: 17) {
-        ForEach(months, id: \.self) { month in
-          monthButton(
-            month, monthEvents: eventsByMonth[Days.monthKey(month), default: []]
-          )
+      ScrollView {
+        LazyVGrid(columns: monthColumns, spacing: 14) {
+          ForEach(months, id: \.self) { month in
+            monthButton(
+              month, monthEvents: eventsByMonth[Days.monthKey(month), default: []]
+            )
+          }
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 15)
-      .padding(.bottom, 16)
 
       Rectangle().fill(rule).frame(height: 0.65).accessibilityHidden(true)
       Text("Tap a month to open grid • " + eventCount(yearEvents.count) + " in "
@@ -1380,7 +1385,6 @@ struct CalendarYearOverview: View {
         .background(footer)
         .accessibilityIdentifier("calendar.year.summary")
     }
-    .accessibilityIdentifier("calendar.year")
   }
 
   private func eventCount(_ count: Int) -> String {
@@ -1533,16 +1537,27 @@ private struct CalendarPanelStyle {
       .padding(.trailing, 14).padding(.bottom, 9)
   }
 
-  func footer(_ label: String, action: @escaping () -> Void) -> some View {
-    VStack(spacing: 5) {
+  func footer(_ label: String, quickAdd: Bool = false, action: @escaping () -> Void) -> some View {
+    VStack(spacing: 6) {
       line
       Button(action: action) {
-        Text(label).font(.subheadline.weight(.semibold))
-          .frame(maxWidth: .infinity, minHeight: 42)
-          .background(dark ? Color(white: 0.15) : Color.white, in: RoundedRectangle(cornerRadius: 8))
-          .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(rule, lineWidth: 0.7) }
+        Group {
+          if quickAdd {
+            Label(label, systemImage: "plus").font(.subheadline)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 11)
+          } else {
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+              .frame(maxWidth: .infinity)
+          }
+        }
+        .frame(minHeight: 35)
+        .background(dark ? Color(white: 0.15) : Color.white, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(rule, lineWidth: 0.7).allowsHitTesting(false) }
+        .padding(.vertical, 4).contentShape(Rectangle())
       }.buttonStyle(.plain).padding(.horizontal, 14)
-    }.padding(.bottom, 4).background(paper.ignoresSafeArea(edges: .bottom))
+    }.padding(.bottom, 1).background(paper.ignoresSafeArea(edges: .bottom))
   }
 }
 
@@ -1551,6 +1566,8 @@ private struct CalendarScreenHeader<Action: View>: View {
   let backTitle: String
   let onBack: () -> Void
   let action: Action
+  @Environment(\.dynamicTypeSize) private var typeSize
+  private var barHeight: CGFloat { typeSize >= .xxLarge ? 44 : 32 }
   init(_ title: String, backTitle: String = "Back", onBack: @escaping () -> Void, @ViewBuilder action: () -> Action) {
     self.title = title
     self.backTitle = backTitle
@@ -1561,9 +1578,10 @@ private struct CalendarScreenHeader<Action: View>: View {
     HStack(spacing: 8) {
       Button(action: onBack) {
         if backTitle == "Back" {
-          Image(systemName: "chevron.left").frame(width: 32, height: 44)
+          Image(systemName: "chevron.left").font(.system(size: 14, weight: .medium))
+            .frame(width: 32, height: barHeight).contentShape(Rectangle().inset(by: -5))
         } else {
-          Text(backTitle).font(.subheadline).frame(minHeight: 44)
+          Text(backTitle).font(.subheadline).frame(minHeight: barHeight)
         }
       }.buttonStyle(.plain).foregroundStyle(.secondary)
         .accessibilityLabel(backTitle).accessibilityIdentifier("calendar.detail.back")
@@ -1580,12 +1598,15 @@ private struct EventDetail: View {
   let onBack: () -> Void
   @ObservedObject var book: Book
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @ScaledMetric(relativeTo: .title3) private var heroSize: CGFloat = 17.5
   @State private var editing: EditItem?
   @State private var deleting = false
   @State private var sharing = false
   @State private var notice: String?
   private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
   private var event: PlanEvent? { book.events.first { $0.id == id } }
+  private var barHeight: CGFloat { typeSize >= .xxLarge ? 44 : 32 }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -1594,12 +1615,19 @@ private struct EventDetail: View {
           if let event, let date = Days.date(event.day) {
             editing = EditItem(id: id, existing: event, day: date)
           }
-        } label: { Label("Edit", systemImage: "pencil").font(.subheadline).frame(minHeight: 44) }
+        } label: {
+          Label("Edit", systemImage: "pencil").font(.subheadline)
+            .foregroundStyle(ui.blue).frame(minHeight: barHeight)
+            .contentShape(Rectangle().inset(by: -3))
+        }.buttonStyle(.plain).disabled(event == nil)
           .accessibilityIdentifier("calendar.detail.edit")
         Button { sharing = true } label: {
-          Label("Export", systemImage: "square.and.arrow.up").font(.subheadline).frame(minHeight: 44)
-        }.accessibilityIdentifier("calendar.detail.export")
-      }.disabled(event == nil)
+          Label("Export", systemImage: "square.and.arrow.up").font(.subheadline)
+            .foregroundStyle(ui.blue).frame(minHeight: barHeight)
+            .contentShape(Rectangle().inset(by: -3))
+        }.buttonStyle(.plain).disabled(event == nil)
+          .accessibilityIdentifier("calendar.detail.export")
+      }
       ui.line
       ScrollView {
         if let event { details(event) }
@@ -1613,7 +1641,7 @@ private struct EventDetail: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
           if let event, let day = Days.date(event.day) {
-            ui.footer("Add event for " + Days.display(day, "EEEE") + "…") {
+            ui.footer("Add event for " + Days.display(day, "EEEE") + "…", quickAdd: true) {
               editing = EditItem(id: UUID(), existing: nil, day: day)
             }
           }
@@ -1641,10 +1669,16 @@ private struct EventDetail: View {
     let title = book.calendarName(event)
     return VStack(alignment: .leading, spacing: 10) {
       VStack(alignment: .leading, spacing: 7) {
-        Text(event.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-        Label(title, systemImage: "circle.fill").font(.caption).foregroundStyle(ui.blue)
-          .padding(.horizontal, 8).padding(.vertical, 4)
-          .background(event.displayCategory.accent.opacity(0.18), in: Capsule())
+        // Keep the design's single line when it fits; longer titles and Dynamic Type still wrap.
+        Text(event.title).font(.system(size: heroSize, weight: .semibold))
+          .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+        HStack(spacing: 4) {
+          Circle().fill(event.displayCategory.accent).frame(width: 6, height: 6)
+            .accessibilityHidden(true)
+          Text(title).font(.caption).foregroundStyle(ui.blue)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(event.displayCategory.accent.opacity(0.18), in: Capsule())
       }.padding(14).padding(.leading, 5).frame(maxWidth: .infinity, alignment: .leading)
         .background(ui.card).overlay(alignment: .leading) {
           RoundedRectangle(cornerRadius: 3).fill(event.displayCategory.accent).frame(width: 4)
@@ -1659,7 +1693,8 @@ private struct EventDetail: View {
       if event.location?.isEmpty == false || event.url?.isEmpty == false {
         info("mappin.and.ellipse", event.location?.isEmpty == false ? (event.location ?? "Location") : "Link") {
           if let url = event.url, !url.isEmpty, let address = URL(string: url) {
-            Link(url, destination: address).font(.subheadline)
+            Link(url, destination: address).font(.subheadline).foregroundStyle(ui.blue)
+              .tint(ui.blue).fixedSize(horizontal: false, vertical: true)
           }
         }
       }
@@ -1686,7 +1721,7 @@ private struct EventDetail: View {
           next.templates.append(CalendarTemplate(event: event))
           notice = book.commitWorkspace(next) ? "Template saved." : "Could not save the template."
         }.accessibilityIdentifier("calendar.detail.template")
-      }.buttonStyle(.bordered).controlSize(.small)
+      }.buttonStyle(.bordered).tint(ui.blue).controlSize(.small)
     }.padding(14)
   }
 
@@ -1777,6 +1812,9 @@ private struct CalendarExportSheet: View {
 
 @MainActor
 private struct Editor: View {
+  private enum Input: Hashable { case title, location, notes, url }
+  @FocusState private var focusedInput: Input?
+  @Environment(\.dynamicTypeSize) private var typeSize
   let item: EditItem
   @ObservedObject var book: Book
   let finish: (Date) -> Void
@@ -1811,35 +1849,60 @@ private struct Editor: View {
 
   private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
   private var caption: String { item.asTemplate ? "New Template" : item.existing == nil ? "New Event" : "Edit Event" }
+  private var barHeight: CGFloat { typeSize >= .xxLarge ? 44 : 32 }
+  private var featuredChoices: [LocalCalendarChoice] {
+    let pins = ["work", "personal", "focus"]
+    return pins.compactMap { key in book.calendarChoices.first { $0.id == key } }
+      + book.calendarChoices.filter { !pins.contains($0.id) }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
         Button("Cancel") { dismiss() }.font(.subheadline).foregroundStyle(.secondary)
-          .frame(minHeight: 44).accessibilityIdentifier("calendar.cancel")
+          .frame(minHeight: barHeight).contentShape(Rectangle().inset(by: -4))
+          .accessibilityIdentifier("calendar.cancel")
         Spacer(minLength: 0)
         Text(caption).font(.headline).accessibilityAddTraits(.isHeader)
         Spacer(minLength: 0)
+        if focusedInput != nil {
+          Button {
+            focusedInput = nil
+          } label: {
+            Image(systemName: "keyboard.chevron.compact.down")
+              .foregroundStyle(.secondary).frame(width: 36, height: barHeight)
+              .contentShape(Rectangle().inset(by: -4))
+          }
+          .accessibilityLabel("Hide keyboard")
+          .accessibilityIdentifier("calendar.editor.dismiss-keyboard")
+        }
         Button("Save", action: save).font(.subheadline.weight(.semibold)).foregroundStyle(ui.blue)
-          .frame(minHeight: 44).accessibilityIdentifier("calendar.save")
+          .frame(minHeight: barHeight).contentShape(Rectangle().inset(by: -4))
+          .accessibilityIdentifier("calendar.save")
       }.padding(.horizontal, 14)
       ui.line
       ScrollView {
         VStack(spacing: 10) {
           VStack(alignment: .leading, spacing: 8) {
             TextField(item.asTemplate ? "Template title" : "Event title", text: $title)
+              .focused($focusedInput, equals: .title)
+              .submitLabel(.done).onSubmit { focusedInput = nil }
               .font(.title3.weight(.semibold)).accessibilityIdentifier("calendar.title")
             ui.line
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(spacing: 6) {
-                ForEach(book.calendarChoices) { choice in
+                ForEach(featuredChoices) { choice in
                   Button {
                     calendarKey = choice.id
                   } label: {
-                    Label(choice.name, systemImage: "circle.fill")
-                      .font(.caption).lineLimit(1).foregroundStyle(calendarKey == choice.id ? ui.blue : .primary)
-                      .padding(.horizontal, 8).padding(.vertical, 6)
-                      .background(choice.accent.accent.opacity(calendarKey == choice.id ? 0.24 : 0.10), in: Capsule())
+                    HStack(spacing: 4) {
+                      Circle().fill(choice.accent.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+                      Text(choice.name).font(.caption).lineLimit(1)
+                        .foregroundStyle(calendarKey == choice.id ? ui.blue : Color.primary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(choice.accent.accent.opacity(calendarKey == choice.id ? 0.24 : 0.10), in: Capsule())
+                    .contentShape(Rectangle().inset(by: -3))
                   }.buttonStyle(.plain).accessibilityAddTraits(calendarKey == choice.id ? .isSelected : [])
                     .accessibilityIdentifier("calendar.editor.calendar." + choice.id)
                 }
@@ -1848,7 +1911,15 @@ private struct Editor: View {
           }.padding(11).background(ui.card)
           schedule
           inputCard("mappin.and.ellipse") {
-            TextField("Location", text: $location).accessibilityIdentifier("calendar.editor.location")
+            VStack(alignment: .leading, spacing: 4) {
+              TextField("Location", text: $location)
+                .focused($focusedInput, equals: .location)
+                .submitLabel(.done).onSubmit { focusedInput = nil }
+                .accessibilityIdentifier("calendar.editor.location")
+              if !url.isEmpty {
+                Text(url).font(.caption).foregroundStyle(ui.blue).lineLimit(1)
+              }
+            }
           }
           inputCard("repeat") {
             VStack(alignment: .leading, spacing: 4) {
@@ -1864,15 +1935,22 @@ private struct Editor: View {
           }
           inputCard("note.text") {
             TextField("Optional notes", text: $notes, axis: .vertical)
+              .focused($focusedInput, equals: .notes)
               .lineLimit(2...8).accessibilityIdentifier("calendar.notes")
           }
-          DisclosureGroup("More options (URL)…", isExpanded: $options) {
+          DisclosureGroup(isExpanded: $options) {
             TextField("https://example.com", text: $url)
+              .focused($focusedInput, equals: .url)
+              .submitLabel(.done).onSubmit { focusedInput = nil }
               .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
               .accessibilityIdentifier("calendar.editor.url").padding(.top, 7)
-          }.padding(11).background(ui.card).accessibilityIdentifier("calendar.editor.options")
+          } label: {
+            Text("More options (URL)…").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+          }.tint(ui.blue).padding(11).background(ui.card).accessibilityIdentifier("calendar.editor.options")
         }.padding(14)
-      }.background(ui.surface)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .background(ui.surface)
       if let warning {
         Text(warning).foregroundStyle(.red).font(.footnote)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -1891,17 +1969,15 @@ private struct Editor: View {
       Toggle("All day", isOn: $allDay).font(.subheadline.weight(.semibold))
         .accessibilityIdentifier("calendar.editor.all-day")
       ui.line
-      if !item.asTemplate {
-        DatePicker(allDay ? "Date" : "Starts", selection: $date,
-                   in: Days.date("1900-01-01")!...Days.date("2100-12-31")!, displayedComponents: .date)
-          .font(.subheadline).accessibilityIdentifier("calendar.editor.date")
+      if !allDay && !item.asTemplate && typeSize < .xxLarge {
+        ViewThatFits(in: .horizontal) {
+          compactDateTimes
+          stackedDateTimes
+        }
+      } else {
+        stackedDateTimes
       }
       if !allDay {
-        DatePicker("Start time", selection: $start, displayedComponents: .hourAndMinute).font(.subheadline)
-          .accessibilityIdentifier("calendar.editor.start")
-        ui.line
-        DatePicker("End time", selection: $end, displayedComponents: .hourAndMinute).font(.subheadline)
-          .accessibilityIdentifier("calendar.editor.end")
         if minute(end) > minute(start) {
           Text(CalendarText.duration(minute(end) - minute(start))).font(.caption).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1911,6 +1987,49 @@ private struct Editor: View {
       Text("Local wall time • " + TimeZone.current.identifier)
         .font(.caption).foregroundStyle(.secondary)
     }.padding(11).background(ui.card)
+  }
+
+  private var compactDateTimes: some View {
+    VStack(spacing: 6) {
+      HStack(spacing: 6) {
+        Text("Starts").font(.subheadline.weight(.semibold))
+        Spacer(minLength: 6)
+        editorDatePicker("Start date").labelsHidden()
+        editorTimePicker("Start time", at: $start, id: "start").labelsHidden()
+      }
+      ui.line
+      HStack(spacing: 6) {
+        Text("Ends").font(.subheadline.weight(.semibold))
+        Spacer(minLength: 6)
+        Text(Days.display(date, "MMMdyyyy")).font(.caption)
+          .padding(.horizontal, 8).padding(.vertical, 6)
+          .background(ui.rule.opacity(0.31), in: RoundedRectangle(cornerRadius: 7))
+          .accessibilityLabel("End date, same day: " + Days.display(date, "MMMEdyyyy"))
+        editorTimePicker("End time", at: $end, id: "end").labelsHidden()
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var stackedDateTimes: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if !item.asTemplate { editorDatePicker(allDay ? "Date" : "Starts") }
+      if !allDay {
+        editorTimePicker("Start time", at: $start, id: "start")
+        ui.line
+        editorTimePicker("End time", at: $end, id: "end")
+      }
+    }
+  }
+
+  private func editorDatePicker(_ label: String) -> some View {
+    DatePicker(label, selection: $date,
+               in: Days.date("1900-01-01")!...Days.date("2100-12-31")!, displayedComponents: .date)
+      .font(.subheadline).accessibilityIdentifier("calendar.editor.date")
+  }
+
+  private func editorTimePicker(_ label: String, at value: Binding<Date>, id: String) -> some View {
+    DatePicker(label, selection: value, displayedComponents: .hourAndMinute)
+      .font(.subheadline).accessibilityIdentifier("calendar.editor." + id)
   }
 
   private func inputCard<Content: View>(_ symbol: String, @ViewBuilder content: () -> Content) -> some View {
@@ -2013,7 +2132,8 @@ private struct CalendarSearch: View {
             ui.floatingAdd(action: makeEvent).accessibilityIdentifier("calendar.search.fab")
           }
         }
-      ui.footer(term.isEmpty ? "Add event…" : "Add event for " + String(term.prefix(30)) + "…", action: makeEvent)
+      ui.footer(term.isEmpty ? "Add event…" : "Add event for " + String(term.prefix(30)) + "…",
+                quickAdd: true, action: makeEvent)
     }
     .background(ui.paper.ignoresSafeArea())
     .fullScreenCover(item: $selected) { event in EventDetail(id: event.id, onBack: { selected = nil }, book: book) }
@@ -2059,8 +2179,10 @@ private struct CalendarSearch: View {
             Button {
               key = key == choice.id ? nil : choice.id
             } label: {
-              Label(choice.name, systemImage: "circle.fill").font(.caption)
-                .foregroundStyle(key == choice.id ? ui.blue : Color.primary).padding(7).background(ui.card)
+              HStack(spacing: 4) {
+                Circle().fill(choice.accent.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(choice.name).font(.caption).foregroundStyle(key == choice.id ? ui.blue : Color.primary)
+              }.padding(7).background(ui.card)
             }.buttonStyle(.plain)
           }
         }.foregroundStyle(.primary).padding(.horizontal, 14).padding(.vertical, 3)
@@ -2215,6 +2337,11 @@ struct CalendarWorkspacePanels: View {
   private var calendars: [LocalCalendarChoice] { book.calendarChoices }
   private var displayedKeys: Set<String> { Set(calendars.map(\.id)) }
   private var shownKeys: Set<String> { book.visibleKeys.intersection(displayedKeys) }
+  private var compact: Bool { typeSize < .xxLarge }
+  private var workspaceBarHeight: CGFloat { compact ? 34 : 44 }
+  private var mutedText: Color {
+    dark ? Color(white: 0.72) : Color(red: 0.36, green: 0.35, blue: 0.33)
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -2232,7 +2359,9 @@ struct CalendarWorkspacePanels: View {
           case .settings: settingsContent
           }
         }
-        .padding(.horizontal, 14).padding(.top, 16).padding(.bottom, 58)
+        .padding(.horizontal, 14)
+        .padding(.top, screen == .settings && compact ? 12 : 16)
+        .padding(.bottom, 58)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .background(page)
@@ -2284,7 +2413,7 @@ struct CalendarWorkspacePanels: View {
     HStack(spacing: 7) {
       Button(action: onBack) {
         Image(systemName: "chevron.left").font(.system(size: 15, weight: .medium))
-          .frame(width: 31, height: 44).contentShape(Rectangle())
+          .frame(width: 31, height: workspaceBarHeight).contentShape(Rectangle().inset(by: -4))
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Back")
@@ -2299,12 +2428,12 @@ struct CalendarWorkspacePanels: View {
       case .calendars:
         Button(action: newCalendar) {
           Label("Add", systemImage: "plus").font(.system(size: mainFont))
-            .frame(minHeight: 44)
+            .frame(minHeight: workspaceBarHeight).contentShape(Rectangle().inset(by: -4))
         }.buttonStyle(.plain).foregroundStyle(blue).accessibilityIdentifier("calendar.calendar.add")
       case .templates:
         Button(action: onAddTemplate) {
           Label("Create", systemImage: "plus").font(.system(size: mainFont))
-            .frame(minHeight: 44)
+            .frame(minHeight: workspaceBarHeight).contentShape(Rectangle().inset(by: -4))
         }.buttonStyle(.plain).foregroundStyle(blue).accessibilityIdentifier("calendar.template.add")
       case .settings: EmptyView()
       }
@@ -2315,8 +2444,8 @@ struct CalendarWorkspacePanels: View {
           .accessibilityHidden(true)
       }
     }
-    .padding(.horizontal, 11).padding(.vertical, 3)
-    .frame(minHeight: 47)
+    .padding(.horizontal, 11).padding(.vertical, compact ? 0 : 3)
+    .frame(minHeight: workspaceBarHeight)
     .background(paper)
   }
 
@@ -2408,7 +2537,7 @@ struct CalendarWorkspacePanels: View {
             }
           }
         }
-      }
+      }.padding(.top, compact ? 16 : 0)
 
       VStack(alignment: .leading, spacing: 8) {
         sectionTitle("Device & system calendars")
@@ -2590,7 +2719,7 @@ struct CalendarWorkspacePanels: View {
   // MARK: Saved templates
 
   private var templateFilters: some View {
-    VStack(alignment: .leading, spacing: 11) {
+    VStack(alignment: .leading, spacing: compact ? 7 : 11) {
       HStack(spacing: 8) {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
         TextField("Search templates…", text: $query)
@@ -2616,8 +2745,8 @@ struct CalendarWorkspacePanels: View {
                 .padding(.horizontal, 10).frame(minHeight: 30)
                 .background(templateFilter == filter ? selectedFill : paper, in: Capsule())
                 .overlay { Capsule().strokeBorder(templateFilter == filter ? Color.clear : rule, lineWidth: 0.7) }
-                .frame(minHeight: 40)
-                .contentShape(Rectangle())
+                .frame(minHeight: compact ? 36 : 44)
+                .contentShape(Rectangle().inset(by: -3))
             }.buttonStyle(.plain)
               .accessibilityAddTraits(templateFilter == filter ? .isSelected : [])
               .accessibilityIdentifier("calendar.template.filter." + filter.rawValue)
@@ -2625,7 +2754,7 @@ struct CalendarWorkspacePanels: View {
         }
       }
     }
-    .padding(.horizontal, 14).padding(.vertical, 8)
+    .padding(.horizontal, 14).padding(.vertical, compact ? 7 : 8)
     .background(paper)
   }
 
@@ -2755,7 +2884,7 @@ struct CalendarWorkspacePanels: View {
   // MARK: Settings (only implemented preferences are actionable).
 
   private var settingsContent: some View {
-    VStack(alignment: .leading, spacing: 18) {
+    VStack(alignment: .leading, spacing: compact ? 14 : 18) {
       settingsGroup("General") {
         settingChoice("Start Week On", value: book.workspace.preferences.mondayFirst ? "Monday" : "Sunday",
           id: "calendar.settings.week-start") {
@@ -2826,7 +2955,7 @@ struct CalendarWorkspacePanels: View {
   }
 
   private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 7) {
+    VStack(alignment: .leading, spacing: compact ? 6 : 7) {
       sectionTitle(title)
       card { VStack(spacing: 0, content: content) }
     }
@@ -2837,23 +2966,24 @@ struct CalendarWorkspacePanels: View {
       if typeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 3) {
           Text(title).font(.system(size: mainFont, weight: .medium))
-          Text(value).font(.system(size: secondaryFont)).foregroundStyle(.secondary)
+          Text(value).font(.system(size: secondaryFont)).foregroundStyle(mutedText)
         }.frame(maxWidth: .infinity, alignment: .leading)
       } else {
         HStack(spacing: 5) {
           Text(title).font(.system(size: mainFont))
           Spacer(minLength: 4)
-          Text(value).font(.system(size: mainFont)).foregroundStyle(.secondary)
+          Text(value).font(.system(size: mainFont)).foregroundStyle(mutedText)
             .multilineTextAlignment(.trailing)
           if actionable {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
-              .foregroundStyle(.secondary).accessibilityHidden(true)
+              .foregroundStyle(mutedText).accessibilityHidden(true)
           }
         }
       }
     }
-    .padding(.horizontal, 11).padding(.vertical, 8)
-    .frame(minHeight: actionable ? 44 : 31)
+    .padding(.horizontal, 11).padding(.vertical, compact ? 5 : 8)
+    .frame(minHeight: compact ? (actionable ? 33 : 28) : (actionable ? 44 : 34))
+    .contentShape(Rectangle().inset(by: actionable && compact ? -3 : 0))
     .accessibilityElement(children: .combine)
   }
 
@@ -2862,7 +2992,6 @@ struct CalendarWorkspacePanels: View {
   ) -> some View {
     Menu(content: choices) {
       settingRow(title, value: value, actionable: true)
-        .contentShape(Rectangle())
     }.buttonStyle(.plain)
       .accessibilityLabel(title)
       .accessibilityValue(value)
