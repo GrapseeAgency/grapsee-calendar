@@ -5,10 +5,10 @@
  objectVersion = 56;
  objects = {
  A00000000000000000000001 = { isa = PBXProject; attributes = { LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { A00000000000000000000040 = { CreatedOnToolsVersion = 16.0; TestTargetID = A00000000000000000000004; }; }; }; buildConfigurationList = A00000000000000000000020; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004,A00000000000000000000040); };
- A00000000000000000000002 = { isa = PBXGroup; children = (A00000000000000000000010,A00000000000000000000011,A00000000000000000000012,A00000000000000000000013,A00000000000000000000045,A00000000000000000000003); sourceTree = "<group>"; };
+ A00000000000000000000002 = { isa = PBXGroup; children = (A00000000000000000000010,A00000000000000000000011,A00000000000000000000012,A00000000000000000000013,A00000000000000000000045,A00000000000000000000003,A00000000000000000000061,A00000000000000000000062,A00000000000000000000063,A00000000000000000000071,A00000000000000000000072); sourceTree = "<group>"; };
  A00000000000000000000003 = { isa = PBXGroup; children = (A00000000000000000000014,A00000000000000000000046); name = Products; sourceTree = "<group>"; };
  A00000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000021; buildPhases = (A00000000000000000000005,A00000000000000000000006,A00000000000000000000007); buildRules = (); dependencies = (); name = GrapseeCalendar; productName = GrapseeCalendar; productReference = A00000000000000000000014; productType = "com.apple.product-type.application"; };
- A00000000000000000000005 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000030,A00000000000000000000031); runOnlyForDeploymentPostprocessing = 0; };
+ A00000000000000000000005 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000030,A00000000000000000000031,A00000000000000000000064,A00000000000000000000065,A00000000000000000000066,A00000000000000000000073,A00000000000000000000074); runOnlyForDeploymentPostprocessing = 0; };
  A00000000000000000000006 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
  A00000000000000000000007 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000032,A00000000000000000000033); runOnlyForDeploymentPostprocessing = 0; };
  A00000000000000000000010 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarApp/CalendarApp.swift; sourceTree = "<group>"; };
@@ -26,6 +26,16 @@
  A00000000000000000000031 = { isa = PBXBuildFile; fileRef = A00000000000000000000011; };
  A00000000000000000000032 = { isa = PBXBuildFile; fileRef = A00000000000000000000012; };
  A00000000000000000000033 = { isa = PBXBuildFile; fileRef = A00000000000000000000013; };
+ A00000000000000000000061 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarApp/CalendarAccountController.swift; sourceTree = "<group>"; };
+ A00000000000000000000062 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityDraft/Sources/CalendarIdentity/Identity.swift; sourceTree = "<group>"; };
+ A00000000000000000000063 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityDraft/Sources/CalendarIdentity/AppleIdentity.swift; sourceTree = "<group>"; };
+ A00000000000000000000064 = { isa = PBXBuildFile; fileRef = A00000000000000000000061; };
+ A00000000000000000000065 = { isa = PBXBuildFile; fileRef = A00000000000000000000062; };
+ A00000000000000000000066 = { isa = PBXBuildFile; fileRef = A00000000000000000000063; };
+ A00000000000000000000071 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarApp/CalendarNoticeController.swift; sourceTree = "<group>"; };
+ A00000000000000000000072 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarCore/CalendarLocalNoticePlan.swift; sourceTree = "<group>"; };
+ A00000000000000000000073 = { isa = PBXBuildFile; fileRef = A00000000000000000000071; };
+ A00000000000000000000074 = { isa = PBXBuildFile; fileRef = A00000000000000000000072; };
  A00000000000000000000040 = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000041; buildPhases = (A00000000000000000000042,A00000000000000000000043); buildRules = (); dependencies = (A00000000000000000000048); name = GrapseeCalendarUITests; productName = GrapseeCalendarUITests; productReference = A00000000000000000000046; productType = "com.apple.product-type.bundle.ui-testing"; };
  A00000000000000000000041 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000049,A00000000000000000000050); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
  A00000000000000000000042 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000044); runOnlyForDeploymentPostprocessing = 0; };

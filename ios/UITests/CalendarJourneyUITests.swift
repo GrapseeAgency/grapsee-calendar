@@ -528,10 +528,198 @@ final class CalendarJourneyUITests: XCTestCase {
   func testCalendarSettingsScreenshot() {
     continueAfterFailure = false
     let app = launchEditorReference()
-    app.buttons["calendar.about"].tap()
+    openSettings(in: app)
     assertWorkspace("Settings", in: app)
     XCTAssertTrue(app.buttons["calendar.settings.duration"].exists)
     captureTimeline("calendar-settings-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarWarmDurationRespectsAppAppearanceAndPersists() {
+    let token = UUID()
+    let app = launchEditorReference(token)
+    openSettings(in: app)
+    let theme = app.buttons["calendar.settings.theme"]
+    XCTAssertTrue(theme.waitForExistence(timeout: 8))
+    if !theme.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    theme.tap()
+    app.buttons["Dark"].tap()
+    let duration = app.buttons["calendar.settings.duration"]
+    if !duration.isHittable { app.scrollViews.firstMatch.swipeDown() }
+    duration.tap()
+    let overlay = app.descendants(matching: .any).matching(identifier: "calendar.duration.overlay").firstMatch
+    XCTAssertTrue(overlay.waitForExistence(timeout: 8))
+    XCTAssertEqual(overlay.value as? String, "Dark appearance")
+    let selected = app.buttons["calendar.duration.option.60"]
+    let first = app.buttons["calendar.duration.option.15"]
+    let last = app.buttons["calendar.duration.option.120"]
+    XCTAssertEqual(selected.value as? String, "Selected")
+    XCTAssertEqual(first.value as? String, "Not selected")
+    XCTAssertTrue(app.buttons["calendar.duration.cancel"].isHittable)
+    captureTimeline("calendar-warm-duration-dark-ios")
+    let list = app.scrollViews["calendar.duration.scroll"]
+    for _ in 0..<3 where !last.isHittable { list.swipeUp() }
+    XCTAssertTrue(last.isHittable)
+    last.tap()
+
+    if !theme.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    theme.tap()
+    app.buttons["Light (Cream)"].tap()
+    if !duration.isHittable { app.scrollViews.firstMatch.swipeDown() }
+    duration.tap()
+    XCTAssertTrue(overlay.waitForExistence(timeout: 8))
+    XCTAssertEqual(overlay.value as? String, "Light appearance")
+    captureTimeline("calendar-warm-duration-light-ios")
+    app.buttons["calendar.duration.cancel"].tap()
+    app.terminate()
+
+    let reopened = launchEditorReference(token)
+    openSettings(in: reopened)
+    let persisted = reopened.buttons["calendar.settings.duration"]
+    XCTAssertTrue(persisted.waitForExistence(timeout: 8))
+    XCTAssertEqual(persisted.value as? String, "2h")
+  }
+
+  @MainActor
+  private func openSettings(in app: XCUIApplication) {
+    app.buttons["calendar.profile.open"].tap()
+    let settings = app.buttons["calendar.profile.settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 8))
+    settings.tap()
+    XCTAssertTrue(app.staticTexts["calendar.workspace.title"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  func testAccountGuestRoutesAndAppearanceAffectsCalendar() {
+    let token = UUID()
+    let app = launchEditorReference(token)
+    let selectedDate = app.buttons["calendar.day.2027-01-12"]
+    XCTAssertTrue(selectedDate.waitForExistence(timeout: 8))
+    let standardHeight = selectedDate.frame.height
+    app.buttons["calendar.profile.open"].tap()
+    XCTAssertTrue(app.staticTexts["calendar.profile.guest"].waitForExistence(timeout: 8))
+    let appearance = app.buttons["calendar.profile.appearance"]
+    XCTAssertTrue(appearance.waitForExistence(timeout: 8))
+    appearance.tap()
+    let density = app.buttons["calendar.settings.month-density"]
+    XCTAssertTrue(density.waitForExistence(timeout: 8))
+    density.tap()
+    app.buttons["Spacious"].tap()
+    XCTAssertEqual(density.value as? String, "Spacious")
+    let text = app.buttons["calendar.settings.event-text"]
+    text.tap()
+    app.buttons["Larger event titles"].tap()
+    XCTAssertEqual(text.value as? String, "Larger event titles")
+    let accent = app.buttons["calendar.settings.accent"]
+    accent.tap()
+    app.buttons["Forest"].tap()
+    XCTAssertEqual(accent.value as? String, "Forest")
+    app.buttons["calendar.panel.done"].tap()
+    XCTAssertTrue(app.buttons["calendar.profile.back"].waitForExistence(timeout: 8))
+    app.buttons["calendar.profile.back"].tap()
+    XCTAssertTrue(selectedDate.waitForExistence(timeout: 8))
+    XCTAssertGreaterThan(selectedDate.frame.height, standardHeight)
+    app.terminate()
+
+    let reopened = launchEditorReference(token)
+    reopened.buttons["calendar.profile.open"].tap()
+    XCTAssertTrue(reopened.staticTexts["calendar.profile.guest"].waitForExistence(timeout: 8))
+    captureTimeline("calendar-account-guest-reference-ios")
+    let persistedAppearance = reopened.buttons["calendar.profile.appearance"]
+    persistedAppearance.tap()
+    XCTAssertTrue(reopened.buttons["calendar.settings.month-density"].waitForExistence(timeout: 8))
+    XCTAssertEqual(reopened.buttons["calendar.settings.month-density"].value as? String, "Spacious")
+    XCTAssertEqual(reopened.buttons["calendar.settings.event-text"].value as? String, "Larger event titles")
+    XCTAssertEqual(reopened.buttons["calendar.settings.accent"].value as? String, "Forest")
+  }
+
+  @MainActor
+  func testGuestAccountWebsiteActionsRejectWithoutConnectingCalendar() {
+    let token = UUID()
+    let app = launchEditorReference(token, rejectAccountBrowser: true)
+    app.buttons["calendar.profile.open"].tap()
+    let guest = app.staticTexts["calendar.profile.guest"]
+    XCTAssertTrue(guest.waitForExistence(timeout: 8))
+    let links = [
+      ("calendar.profile.browser-sign-in", "https://grapsee.com/account-signin?next=%2Fmail"),
+      ("calendar.profile.browser-create", "https://grapsee.com/account-signin?mode=signup"),
+      ("calendar.profile.help", "https://grapsee.com/help/products/grapmail"),
+    ]
+    for (identifier, url) in links {
+      let action = app.buttons[identifier]
+      XCTAssertTrue(action.waitForExistence(timeout: 8))
+      action.tap()
+      XCTAssertTrue(app.staticTexts["Could not open browser"].waitForExistence(timeout: 8))
+      XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", url)).firstMatch.exists)
+      app.buttons["OK"].tap()
+      XCTAssertTrue(guest.exists)
+      XCTAssertTrue(app.staticTexts["calendar.profile.device-status"].label.contains("No account connected"))
+    }
+    let local = app.buttons["calendar.profile.settings"]
+    if !local.isHittable { app.swipeUp() }
+    XCTAssertTrue(local.isHittable)
+    local.tap()
+    XCTAssertTrue(app.buttons["calendar.settings.week-start"].waitForExistence(timeout: 8))
+    app.terminate()
+
+    let reopened = launchEditorReference(token)
+    reopened.buttons["calendar.profile.open"].tap()
+    XCTAssertTrue(reopened.staticTexts["calendar.profile.guest"].waitForExistence(timeout: 8))
+    XCTAssertTrue(reopened.staticTexts["calendar.profile.device-status"].label.contains("No account connected"))
+  }
+
+  @MainActor
+  func testFictionalNativeIdentityLinkAndDisconnectDoNotChangeCalendar() {
+    let app = XCUIApplication()
+    app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = UUID().uuidString
+    app.launchEnvironment["GRAPSEE_CALENDAR_EDITOR_PREVIEW"] = "1"
+    app.launchEnvironment["GRAPSEE_CALENDAR_TEST_NATIVE_IDENTITY"] = "1"
+    app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    app.launch()
+    XCTAssertTrue(row("Prototype Walkthrough: Button States", in: app).waitForExistence(timeout: 8))
+    app.buttons["calendar.profile.open"].tap()
+    let link = app.buttons["calendar.profile.native.link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["calendar.profile.guest"].exists)
+    link.tap()
+    XCTAssertTrue(app.staticTexts["calendar.profile.linked"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["calendar.profile.browser-sign-in"].exists)
+    let unlink = app.buttons["calendar.profile.native.unlink"]
+    XCTAssertTrue(unlink.waitForExistence(timeout: 8))
+    unlink.tap()
+    let confirm = app.buttons["calendar.profile.native.confirm-unlink"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+    confirm.tap()
+    XCTAssertTrue(link.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["calendar.profile.guest"].exists)
+    app.buttons["calendar.profile.back"].tap()
+    XCTAssertTrue(row("Prototype Walkthrough: Button States", in: app).waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  func testCalendarWarmAddModalScreenshot() {
+    let app = launchEditorReference(UUID())
+    app.buttons["calendar.layers"].tap()
+    let add = app.buttons["calendar.calendar.add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 8))
+    add.tap()
+    let calendar = app.buttons["calendar.add-choice.calendar"]
+    let focus = app.buttons["calendar.add-choice.focus"]
+    let cancel = app.buttons["calendar.add-choice.cancel"]
+    XCTAssertTrue(calendar.waitForExistence(timeout: 8))
+    XCTAssertTrue(focus.isHittable)
+    XCTAssertTrue(cancel.isHittable)
+    XCTAssertFalse(add.isHittable)
+    captureTimeline("calendar-warm-add-reference-ios")
+    cancel.tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 8))
+    XCTAssertFalse(calendar.exists)
+    add.tap()
+    XCTAssertTrue(focus.waitForExistence(timeout: 8))
+    focus.tap()
+    XCTAssertTrue(app.textFields["calendar.workspace.name"].waitForExistence(timeout: 8))
+    app.buttons["calendar.workspace.cancel"].tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 8))
   }
 
   @MainActor
@@ -543,10 +731,15 @@ final class CalendarJourneyUITests: XCTestCase {
     let add = app.buttons["calendar.calendar.add"]
     XCTAssertTrue(add.waitForExistence(timeout: 8))
     add.tap()
+    let addCalendar = app.buttons["calendar.add-choice.calendar"]
+    XCTAssertTrue(addCalendar.waitForExistence(timeout: 8))
+    addCalendar.tap()
     let name = app.textFields["calendar.workspace.name"]
     XCTAssertTrue(name.waitForExistence(timeout: 8))
     name.tap()
     name.typeText("Sample Projects Two")
+    let hideKeyboard = app.buttons["calendar.workspace.keyboard"]
+    if hideKeyboard.exists { hideKeyboard.tap() }
     app.buttons["calendar.workspace.save"].tap()
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sample Projects Two")).firstMatch.waitForExistence(timeout: 8))
     app.buttons["calendar.panel.done"].tap()
@@ -571,10 +764,13 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
-  private func launchEditorReference(_ token: UUID = UUID()) -> XCUIApplication {
+  private func launchEditorReference(_ token: UUID = UUID(), rejectAccountBrowser: Bool = false) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString
     app.launchEnvironment["GRAPSEE_CALENDAR_EDITOR_PREVIEW"] = "1"
+    if rejectAccountBrowser {
+      app.launchEnvironment["GRAPSEE_CALENDAR_REJECT_ACCOUNT_BROWSER"] = "1"
+    }
     app.launchArguments = [
       "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
@@ -628,6 +824,460 @@ final class CalendarJourneyUITests: XCTestCase {
     let export = app.buttons["calendar.detail.export"]
     XCTAssertTrue(export.waitForExistence(timeout: 8))
     export.tap()
+  }
+
+  @MainActor
+  func testCalendarViewMenuScreenshot() {
+    continueAfterFailure = false
+    let app = launchReferenceHome()
+    app.buttons["calendar.mode.Month"].tap()
+    XCTAssertTrue(app.buttons["calendar.view-menu.Month"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["calendar.view-menu.week-numbers"].exists)
+    XCTAssertTrue(app.staticTexts["Cross-device sync unavailable"].exists)
+    captureTimeline("calendar-view-menu-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarJumpToDateScreenshot() {
+    continueAfterFailure = false
+    let app = launchReferenceHome()
+    openJump(in: app)
+    XCTAssertTrue(app.staticTexts["calendar.jump.preview"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["calendar.jump.preview"].label.contains("January 12"))
+    XCTAssertTrue(app.buttons["calendar.jump.go"].isHittable)
+    captureTimeline("calendar-jump-to-date-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarDateTimeToolScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    newTimedDraft(in: app)
+    app.buttons["calendar.editor.date"].tap()
+    XCTAssertTrue(app.buttons["calendar.date-time.done"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["calendar.date-time.day.2027-01-12"].exists)
+    captureTimeline("calendar-date-time-reference-ios")
+  }
+
+  @MainActor
+  func testDefaultNamedZoneReachesBlankDraft() {
+    let app = launchEditorReference(UUID())
+    openSettings(in: app)
+    let row = app.buttons["calendar.settings.default-zone"]
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    if !row.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    row.tap()
+    let utc = app.buttons["calendar.timezone.option.UTC"]
+    XCTAssertTrue(utc.waitForExistence(timeout: 8))
+    if !utc.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    utc.tap()
+    app.buttons["calendar.timezone.done"].tap()
+    XCTAssertEqual(row.value as? String, "UTC")
+    app.buttons["calendar.panel.done"].tap()
+    XCTAssertTrue(app.buttons["calendar.profile.back"].waitForExistence(timeout: 8))
+    app.buttons["calendar.profile.back"].tap()
+    newEvent(in: app)
+    let allDay = app.switches["calendar.editor.all-day"]
+    XCTAssertTrue(allDay.waitForExistence(timeout: 8))
+    if allDay.value as? String == "1" { allDay.tap() }
+    let zone = app.buttons["calendar.editor.timezone"]
+    XCTAssertTrue(zone.waitForExistence(timeout: 8))
+    XCTAssertTrue(zone.label.contains("UTC"))
+    app.buttons["calendar.cancel"].tap()
+  }
+
+  @MainActor
+  func testCalendarTimeZoneToolScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    newTimedDraft(in: app)
+    app.buttons["calendar.editor.timezone"].tap()
+    let eastern = app.buttons["calendar.timezone.option.America/New_York"]
+    XCTAssertTrue(eastern.waitForExistence(timeout: 8))
+    eastern.tap()
+    XCTAssertTrue(app.buttons["calendar.timezone.done"].isHittable)
+    captureTimeline("calendar-time-zone-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarRepeatRulesScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    newTimedDraft(in: app)
+    app.buttons["calendar.editor.repeat"].tap()
+    let weekly = app.buttons["calendar.repeat.weekly"]
+    XCTAssertTrue(weekly.waitForExistence(timeout: 8))
+    weekly.tap()
+    XCTAssertTrue(app.buttons["calendar.repeat.done"].exists)
+    XCTAssertTrue(app.segmentedControls["calendar.repeat.end-mode"].exists)
+    captureTimeline("calendar-repeat-rules-reference-ios")
+  }
+
+  @MainActor
+  func testLocalNotificationOptInDeniedPreservesPreferenceAndOffCancels() {
+    let app = notificationFixture(permission: "deny")
+    openAlerts(in: app)
+    let toggle = app.switches["calendar.alerts.enable-local"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+    XCTAssertEqual(toggle.value as? String, "0")
+    toggle.tap()
+    let status = app.staticTexts["calendar.alerts.native-status"]
+    let denied = NSPredicate(format: "label CONTAINS %@", "denied")
+    expectation(for: denied, evaluatedWith: status)
+    waitForExpectations(timeout: 8)
+    XCTAssertEqual(toggle.value as? String, "1")
+    XCTAssertTrue(app.staticTexts["calendar.alerts.pending-count"].label.hasPrefix("0 "))
+    toggle.tap()
+    expectation(for: NSPredicate(format: "label CONTAINS %@", "off"), evaluatedWith: status)
+    waitForExpectations(timeout: 8)
+    XCTAssertEqual(toggle.value as? String, "0")
+  }
+
+  @MainActor
+  func testLocalNotificationOptInSchedulesAndOffRemovesFixtureRequests() {
+    let app = notificationFixture(permission: "allow")
+    openAlerts(in: app)
+    let toggle = app.switches["calendar.alerts.enable-local"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+    let count = app.staticTexts["calendar.alerts.pending-count"]
+    XCTAssertTrue(count.waitForExistence(timeout: 8))
+    XCTAssertTrue(count.label.hasPrefix("0 "))
+    toggle.tap()
+    expectation(for: NSPredicate(format: "label CONTAINS %@", "local requests scheduled"),
+                evaluatedWith: app.staticTexts["calendar.alerts.native-status"])
+    waitForExpectations(timeout: 12)
+    let pending = Int(count.label.split(separator: " ").first ?? "0") ?? 0
+    XCTAssertGreaterThan(pending, 0)
+    XCTAssertLessThanOrEqual(pending, 48)
+    toggle.tap()
+    expectation(for: NSPredicate(format: "label BEGINSWITH %@", "0 "), evaluatedWith: count)
+    waitForExpectations(timeout: 8)
+    XCTAssertEqual(toggle.value as? String, "0")
+  }
+
+  @MainActor
+  func testFixtureDeliveredSnoozeIsPersistedAndRequeuedByController() {
+    let app = notificationFixture(permission: "allow", snoozeFixture: true)
+    openAlerts(in: app)
+    app.switches["calendar.alerts.enable-local"].tap()
+    let status = app.staticTexts["calendar.alerts.native-status"]
+    expectation(for: NSPredicate(format: "label CONTAINS %@", "local requests scheduled"), evaluatedWith: status)
+    waitForExpectations(timeout: 12)
+    let snooze = app.buttons["calendar.alerts.fixture-snooze"]
+    XCTAssertTrue(snooze.waitForExistence(timeout: 8))
+    snooze.tap()
+    XCTAssertTrue(app.staticTexts["calendar.alerts.fixture-snooze-result"].waitForExistence(timeout: 12))
+    app.switches["calendar.alerts.enable-local"].tap()
+    expectation(for: NSPredicate(format: "label BEGINSWITH %@", "0 "),
+                evaluatedWith: app.staticTexts["calendar.alerts.pending-count"])
+    waitForExpectations(timeout: 8)
+  }
+
+  @MainActor
+  private func notificationFixture(permission: String, snoozeFixture: Bool = false) -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = UUID().uuidString
+    app.launchEnvironment["GRAPSEE_CALENDAR_EDITOR_PREVIEW"] = "1"
+    app.launchEnvironment["GRAPSEE_CALENDAR_NOTICE_PERMISSION"] = permission
+    if snoozeFixture { app.launchEnvironment["GRAPSEE_CALENDAR_NOTICE_TEST_SNOOZE"] = "1" }
+    app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    app.launch()
+    XCTAssertTrue(row("Prototype Walkthrough: Button States", in: app).waitForExistence(timeout: 8))
+    return app
+  }
+
+  @MainActor
+  func testCalendarAlertsScreenScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openAlerts(in: app)
+    let warning = app.switches["calendar.alerts.conflict"]
+    XCTAssertTrue(warning.waitForExistence(timeout: 8))
+    for _ in 0..<5 where !warning.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(warning.isHittable)
+    warning.tap()
+    XCTAssertEqual(warning.value as? String, "1")
+    XCTAssertTrue(app.staticTexts["Not integrated"].exists)
+    captureTimeline("calendar-alerts-notifications-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarToolsPersistRulesAndNavigate() {
+    continueAfterFailure = false
+    let token = UUID()
+    let app = launchEditorReference(token)
+    app.buttons["calendar.mode.Month"].tap()
+    let weeks = app.buttons["calendar.view-menu.week-numbers"]
+    XCTAssertTrue(weeks.waitForExistence(timeout: 8))
+    weeks.tap()
+    app.buttons["calendar.view-menu.Month"].tap()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.week-number.")).firstMatch.waitForExistence(timeout: 8))
+    openJump(in: app)
+    app.buttons["calendar.jump.shortcut.tomorrow"].tap()
+    app.buttons["calendar.jump.go"].tap()
+    XCTAssertTrue(app.buttons["calendar.day.2027-01-13"].waitForExistence(timeout: 8))
+    app.buttons["calendar.today"].tap()
+
+    newTimedDraft(in: app)
+    app.buttons["calendar.editor.timezone"].tap()
+    let utc = app.buttons["calendar.timezone.option.UTC"]
+    XCTAssertTrue(utc.waitForExistence(timeout: 8))
+    utc.tap()
+    app.buttons["calendar.timezone.done"].tap()
+    app.buttons["calendar.editor.repeat"].tap()
+    let weekly = app.buttons["calendar.repeat.weekly"]
+    XCTAssertTrue(weekly.waitForExistence(timeout: 8))
+    weekly.tap()
+    app.buttons["calendar.repeat.done"].tap()
+    app.buttons["calendar.save"].tap()
+    let original = row("Tools sample draft", in: app)
+    XCTAssertTrue(original.waitForExistence(timeout: 8))
+    original.tap()
+    XCTAssertTrue(app.staticTexts["Locked to UTC"].waitForExistence(timeout: 8))
+    closeDetail(in: app)
+    app.terminate()
+
+    let reopened = launchEditorReference(token)
+    reopened.buttons["calendar.day.2027-01-19"].tap()
+    XCTAssertTrue(row("Tools sample draft", in: reopened).waitForExistence(timeout: 8))
+    XCTAssertTrue(reopened.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.week-number.")).firstMatch.exists)
+  }
+
+  @MainActor
+  private func openJump(in app: XCUIApplication) {
+    app.descendants(matching: .any).matching(identifier: "calendar.month").firstMatch.tap()
+    let option = app.buttons["Jump to date"]
+    XCTAssertTrue(option.waitForExistence(timeout: 8))
+    option.tap()
+  }
+  @MainActor
+  private func newTimedDraft(in app: XCUIApplication) {
+    newEvent(in: app)
+    let allDay = app.switches["calendar.editor.all-day"]
+    XCTAssertTrue(allDay.waitForExistence(timeout: 8))
+    allDay.tap()
+    enterTitle("Tools sample draft", in: app)
+    hideEditorKeyboard(in: app)
+  }
+  @MainActor
+  private func openAlerts(in app: XCUIApplication) {
+    openSettings(in: app)
+    let alerts = app.buttons["calendar.settings.alerts"]
+    for _ in 0..<3 where !alerts.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(alerts.isHittable)
+    alerts.tap()
+    XCTAssertTrue(app.buttons["calendar.alerts.done"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  func testLocalDigestIsAvailableWithoutSchedulingNotifications() {
+    let app = launchEditorReference(UUID())
+    app.buttons["calendar.profile.open"].tap()
+    let alerts = app.buttons["calendar.profile.alerts"]
+    XCTAssertTrue(alerts.waitForExistence(timeout: 8))
+    for _ in 0..<3 where !alerts.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    alerts.tap()
+    let digest = app.buttons["calendar.alerts.digest"]
+    XCTAssertTrue(digest.waitForExistence(timeout: 8))
+    for _ in 0..<5 where !digest.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    digest.tap()
+    XCTAssertTrue(app.staticTexts["calendar.digest.title"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["calendar.digest.summary"].exists)
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Prototype Walkthrough")).firstMatch.exists)
+    app.buttons["calendar.digest.close"].tap()
+    XCTAssertTrue(digest.waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  func testManualTravelBufferCreatesAnEditableLocalDraft() {
+    let app = launchEditorReference(UUID())
+    openUtility("location", in: app)
+    let travel = app.buttons["calendar.utility.location.travel-buffer"]
+    XCTAssertTrue(travel.waitForExistence(timeout: 8))
+    for _ in 0..<3 where !travel.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(travel.isHittable)
+    travel.tap()
+    let title = app.textFields["calendar.title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 8))
+    XCTAssertEqual(title.value as? String, "Travel buffer")
+    let end = app.buttons["calendar.editor.end"]
+    XCTAssertTrue(end.waitForExistence(timeout: 8))
+    XCTAssertTrue(end.label.contains("09:15") || end.label.contains("9:15"))
+    // This is the ordinary editor; no event is stored until Save is tapped.
+    app.buttons["calendar.cancel"].tap()
+    XCTAssertTrue(row("Prototype Walkthrough: Button States", in: app).waitForExistence(timeout: 8))
+    XCTAssertFalse(row("Travel buffer", in: app).exists)
+  }
+
+  @MainActor
+  func testCalendarLocationToolsScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openUtility("location", in: app)
+    XCTAssertTrue(app.staticTexts["Location & Video Calls"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.switches["calendar.utility.location.suggestions"].exists)
+    XCTAssertTrue(app.staticTexts["None connected"].exists)
+    captureTimeline("calendar-location-video-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarKeyboardToolsScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openUtility("shortcuts", in: app)
+    XCTAssertTrue(app.staticTexts["Keyboard & Power Shortcuts"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Go to Today")).firstMatch.exists)
+    captureTimeline("calendar-keyboard-shortcuts-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarNaturalQuickAddScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openQuickText(in: app)
+    let example = app.buttons["Studio review next Tuesday 10am to 11:30am at Workshop B #work"]
+    XCTAssertTrue(example.waitForExistence(timeout: 8))
+    example.tap()
+    XCTAssertTrue(app.buttons["calendar.quick-text.create"].isEnabled)
+    XCTAssertTrue(app.staticTexts["Studio review"].exists)
+    captureTimeline("calendar-natural-quick-add-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarScheduleConflictScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openAlerts(in: app)
+    let warning = app.switches["calendar.alerts.conflict"]
+    XCTAssertTrue(warning.waitForExistence(timeout: 8))
+    for _ in 0..<5 where !warning.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(warning.isHittable)
+    warning.tap()
+    app.buttons["calendar.alerts.done"].tap()
+    app.buttons["calendar.panel.done"].tap()
+    newTimedDraft(in: app)
+    app.buttons["calendar.save"].tap()
+    XCTAssertTrue(app.staticTexts["Schedule Conflict"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["calendar.conflict.overlap"].exists || app.staticTexts["Overlap: 15m"].exists)
+    XCTAssertTrue(app.buttons["calendar.conflict.reschedule"].exists)
+    captureTimeline("calendar-schedule-conflict-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarExportDataManagementScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openUtility("data", in: app)
+    XCTAssertTrue(app.staticTexts["Export & Data Management"].waitForExistence(timeout: 8))
+    let notes = app.switches["calendar.utility.data.notes"]
+    XCTAssertTrue(notes.exists)
+    XCTAssertEqual(notes.value as? String, "0")
+    XCTAssertTrue(app.buttons["calendar.utility.data.export"].exists)
+    captureTimeline("calendar-export-data-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarLocalOfflineStatusScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openUtility("offline", in: app)
+    XCTAssertTrue(app.staticTexts["Local-First & Offline Status"].waitForExistence(timeout: 8))
+    let verify = app.buttons["calendar.utility.offline.verify"]
+    for _ in 0..<3 where !verify.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(verify.isHittable)
+    verify.tap()
+    XCTAssertTrue(app.staticTexts["calendar.utility.status"].waitForExistence(timeout: 8))
+    captureTimeline("calendar-local-offline-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarUtilityCreatesEventAndKeepsManualBackup() {
+    continueAfterFailure = false
+    let token = UUID()
+    let app = launchEditorReference(token)
+    openQuickText(in: app)
+    let example = app.buttons["All-day Workshop Jan 24 #focus"]
+    XCTAssertTrue(example.waitForExistence(timeout: 8))
+    example.tap()
+    app.buttons["calendar.quick-text.create"].tap()
+    XCTAssertTrue(row("Workshop", in: app).waitForExistence(timeout: 8))
+    openUtility("data", in: app)
+    let backup = app.buttons["calendar.utility.data.backup"]
+    for _ in 0..<3 where !backup.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(backup.isHittable)
+    backup.tap()
+    app.buttons["Create Event Backup"].tap()
+    let result = app.staticTexts["calendar.utility.status"]
+    XCTAssertTrue(result.waitForExistence(timeout: 8))
+    XCTAssertEqual(result.label, "On-device event backup saved.")
+    app.terminate()
+
+    let again = launchEditorReference(token)
+    openUtility("data", in: again)
+    let restore = again.buttons["calendar.utility.data.restore"]
+    for _ in 0..<3 where !restore.isHittable { again.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(restore.isHittable)
+    XCTAssertTrue(restore.isEnabled)
+  }
+
+
+  @MainActor
+  func testAutomaticBackupOptInPersistsAndRestoreCanBeCancelled() {
+    continueAfterFailure = false
+    let token = UUID()
+    let app = launchEditorReference(token)
+    openUtility("data", in: app)
+    let enabled = app.switches["calendar.utility.data.auto-backup"]
+    for _ in 0..<4 where !enabled.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(enabled.isHittable)
+    XCTAssertEqual(enabled.value as? String, "0")
+    enabled.tap()
+    XCTAssertEqual(enabled.value as? String, "1")
+    let restore = app.buttons["calendar.utility.data.restore-automatic"]
+    for _ in 0..<3 where !restore.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(restore.isHittable)
+    XCTAssertTrue(restore.isEnabled)
+    app.terminate()
+
+    let reopened = launchEditorReference(token)
+    openUtility("data", in: reopened)
+    let persisted = reopened.switches["calendar.utility.data.auto-backup"]
+    for _ in 0..<4 where !persisted.isHittable { reopened.scrollViews.firstMatch.swipeUp() }
+    XCTAssertEqual(persisted.value as? String, "1")
+    persisted.tap()
+    XCTAssertEqual(persisted.value as? String, "0")
+    let existing = reopened.buttons["calendar.utility.data.restore-automatic"]
+    for _ in 0..<3 where !existing.isHittable { reopened.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(existing.isHittable)
+    XCTAssertTrue(existing.isEnabled)
+    existing.tap()
+    let point = reopened.buttons.containing(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.utility.data.snapshot.")).firstMatch
+    XCTAssertTrue(point.waitForExistence(timeout: 8))
+    point.tap()
+    XCTAssertTrue(reopened.buttons["Replace Saved Events"].waitForExistence(timeout: 8))
+    reopened.buttons["Cancel"].tap()
+    XCTAssertTrue(existing.waitForExistence(timeout: 8))
+    XCTAssertTrue(existing.isEnabled)
+    XCTAssertFalse(reopened.staticTexts["calendar.utility.status"].exists)
+  }
+
+  @MainActor
+  private func openUtility(_ id: String, in app: XCUIApplication) {
+    openSettings(in: app)
+    let utility = app.buttons["calendar.settings.utility." + id]
+    for _ in 0..<4 where !utility.isHittable { app.scrollViews.firstMatch.swipeUp() }
+    XCTAssertTrue(utility.isHittable)
+    utility.tap()
+    XCTAssertTrue(app.buttons["calendar.utility.done"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  private func openQuickText(in app: XCUIApplication) {
+    app.descendants(matching: .any).matching(identifier: "calendar.month").firstMatch.tap()
+    let item = app.buttons["Natural Language Quick Add"]
+    XCTAssertTrue(item.waitForExistence(timeout: 8))
+    item.tap()
+    XCTAssertTrue(app.buttons["calendar.quick-text.cancel"].waitForExistence(timeout: 8))
   }
 
   @MainActor

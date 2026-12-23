@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>GrapseeIdentityEnabled</key><false/>
+  <key>GrapseeIdentityAssociationVerified</key><false/>
+  <key>GrapseeIdentityIssuer</key><string></string>
+  <key>GrapseeIdentityClientID</key><string></string>
+  <key>GrapseeIdentityCallback</key><string>https://grapsee.com/native/calendar/ios/callback</string>
+  <key>GrapseeIdentityLogoutCallback</key><string>https://grapsee.com/native/calendar/ios/logout</string>
+  <key>GrapseeIdentitySigningAlgorithm</key><string>RS256</string>
+</dict>
+</plist>
