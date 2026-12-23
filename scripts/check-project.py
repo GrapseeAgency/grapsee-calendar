@@ -11,9 +11,22 @@ def check(condition, message):
 
 manifest = ET.parse(base / "android/app/src/main/AndroidManifest.xml").getroot()
 ns = "{http://schemas.android.com/apk/res/android}"
-check(not manifest.findall("uses-permission"), "Android requests no permissions")
+# Optional local reminders only. They request notification access when enabled;
+# this repository still disallows internet, location, contacts and exact-alarm permissions.
+requested_permissions = [
+    element.get(ns + "name")
+    for element in manifest
+    if element.tag.startswith("uses-permission")
+]
+check(requested_permissions == ["android.permission.POST_NOTIFICATIONS"],
+      "Android declares no permissions except optional local notifications")
 app = manifest.find("application")
 check(app.get(ns + "allowBackup") == "false", "Android backup disabled")
+notice_receivers = app.findall("receiver")
+check(len(notice_receivers) == 1
+      and notice_receivers[0].get(ns + "name") == ".CalendarNoticeReceiver"
+      and notice_receivers[0].get(ns + "exported") == "false",
+      "Calendar notice receiver is explicitly non-exported")
 activity = app.find("activity")
 check(activity.get(ns + "name") == ".MainActivity" and activity.find("intent-filter/category").get(ns+"name") == "android.intent.category.LAUNCHER", "Android launcher wiring")
 ET.parse(base / "android/app/src/main/res/drawable/mark.xml")

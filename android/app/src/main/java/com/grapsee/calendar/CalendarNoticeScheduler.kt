@@ -13,10 +13,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import java.time.Instant
-import java.time.LocalTime
+import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZonedDateTime
 import java.util.UUID
+import org.json.JSONObject
 
 internal const val CALENDAR_NOTICE_CHANNEL = "calendar-event-reminders"
 private const val NOTICE_STORE = "calendar_notice_schedule"
@@ -36,17 +36,31 @@ internal fun ensureCalendarNoticeChannel(context: Context) {
     )
 }
 
-internal fun quietAt(minute: Int, start: Int?, end: Int?): Boolean =
-    start != null && end != null && start != end &&
-        if (start < end) minute in start until end else minute >= start || minute < end
-
-private fun minuteOfDay(instant: Instant): Int = ZonedDateTime.ofInstant(instant, ZoneId.systemDefault()).let { it.hour * 60 + it.minute }
 private fun noticeStore(context: Context) = context.getSharedPreferences(NOTICE_STORE, Context.MODE_PRIVATE)
 private fun noticeIntent(context: Context, token: String, action: String = NOTICE_ACTION) =
     Intent(context, CalendarNoticeReceiver::class.java).setAction(action).setData(Uri.parse("calendar-notice://local/$token"))
 private fun alarmFor(context: Context, token: String, data: Intent?, create: Boolean): PendingIntent? =
     PendingIntent.getBroadcast(context, 0, data ?: noticeIntent(context, token),
         PendingIntent.FLAG_IMMUTABLE or if (create) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_NO_CREATE)
+
+private fun readNoticeRecords(store: android.content.SharedPreferences): Map<String, NoticeRecord> =
+    runCatching {
+        val json = JSONObject(store.getString("records", "{}") ?: "{}")
+        json.keys().asSequence().take(NOTICE_CAPACITY).mapNotNull { token ->
+            runCatching {
+                val item = json.getJSONObject(token)
+                token to NoticeRecord(
+                    NoticeIdentity(item.getString("eventId"), LocalDate.parse(item.getString("day")), Instant.ofEpochMilli(item.getLong("original"))),
+                    Instant.ofEpochMilli(item.getLong("due")), item.getBoolean("snoozed"), item.optBoolean("delivered",false))
+            }.getOrNull()
+        }.toMap()
+    }.getOrDefault(emptyMap())
+private fun encodeNoticeRecords(records: Map<String, NoticeRecord>): String = JSONObject().apply {
+    records.forEach { (token, r) ->
+        put(token, JSONObject().put("eventId", r.identity.eventId).put("day", r.identity.day.toString())
+            .put("original", r.identity.originalAt.toEpochMilli()).put("due", r.due.toEpochMilli()).put("snoozed", r.snoozed).put("delivered",r.delivered))
+    }
+}.toString()
 
 /**
  * Reconcile saved events/preferences with OS alarms. Non-exact, local, without special alarm access.
@@ -60,49 +74,54 @@ internal fun syncCalendarNotices(context: Context, events: List<Entry>, prefs: N
     val notificationManager = context.getSystemService(NotificationManager::class.java)
     synchronized(CalendarNoticeReceiver::class.java) {
         val existing = store.getStringSet("tokens", emptySet()).orEmpty()
-        // Invalidate old broadcasts first (including pending snoozes) so stale event details cannot fire.
-        if (!store.edit().putStringSet("tokens", emptySet()).putBoolean("enabled", false).commit()) return
+        val currentRecords = readNoticeRecords(store)
+        val now = Instant.now()
+        val localZone = ZoneId.systemDefault()
+        val enabled = prefs.localEnabled && noticePermissionGranted(context)
+        val restored = if (enabled) restoreNoticeSnoozes(
+            currentRecords.filterKeys { it in existing }.values, events, prefs, now, localZone
+        ) else emptyList()
+        // Reserve capacity for snoozes before scheduling future original alerts.
+        val room = NOTICE_CAPACITY - restored.size
+        val restoredIdentities = restored.map { it.record.identity }.toSet()
+        val limit = now.plusSeconds(366L * 24 * 3600)
+        val from=now.atZone(localZone).toLocalDate().minusDays(2)
+        val until=limit.atZone(localZone).toLocalDate().plusDays(2)
+        val earliest=java.util.PriorityQueue<NoticeCandidate>(compareByDescending { it.record.due })
+        if (enabled && room > 0) events.asSequence().filter { it.bucketId !in prefs.mutedCalendarIds }.forEach { event ->
+            effectiveEventDates(event,from,until).forEach { day ->
+                originalNoticeTimes(event,day,prefs,localZone).filter { at ->
+                    at>now && at<=limit && !quietAt(noticeMinute(at,localZone),prefs.quietStart,prefs.quietEnd)
+                }.forEach { at ->
+                    val identity=NoticeIdentity(event.id,day,at)
+                    if(identity !in restoredIdentities){
+                        val candidate=NoticeCandidate(event,NoticeRecord(identity,at))
+                        if(earliest.size<room) earliest.add(candidate)
+                        else if(at<earliest.peek().record.due) { earliest.poll();earliest.add(candidate) }
+                    }
+                }
+            }
+        }
+        val planned = (restored + earliest.sortedBy { it.record.due }).map { UUID.randomUUID().toString() to it }
+        // Atomically publish generation and metadata before cancelling old intents. A failed
+        // write leaves valid old alarms intact; new tokens reject stale old broadcasts.
+        if (!store.edit().putStringSet("tokens", planned.map { it.first }.toSet())
+                .putString("records", encodeNoticeRecords(planned.associate { (token,candidate) -> token to candidate.record }))
+                .putBoolean("enabled", enabled)
+                .putInt("quietStart", prefs.quietStart ?: -1)
+                .putInt("quietEnd", prefs.quietEnd ?: -1)
+                .putInt("snooze", prefs.snoozeMinutes).commit()) return
         existing.forEach { token ->
             alarmFor(context, token, null, false)?.let { alarm.cancel(it); it.cancel() }
             notificationManager.cancel(token, 1)
         }
-        if (!prefs.localEnabled || !noticePermissionGranted(context)) return
+        if (!enabled) return
         ensureCalendarNoticeChannel(context)
-        val now = Instant.now()
-        // Schedule the earliest future reminders; avoids a large backlog of platform alarms.
-        val limit = now.plusSeconds(366L * 24 * 3600)
-        data class Candidate(val event: Entry, val whenAt: Instant)
-        val localZone=ZoneId.systemDefault()
-        val from=now.atZone(localZone).toLocalDate().minusDays(2)
-        val until=limit.atZone(localZone).toLocalDate().plusDays(2)
-        // Retain only the earliest bounded candidates in memory even for dense recurring series.
-        val earliest=java.util.PriorityQueue<Candidate>(compareByDescending { it.whenAt })
-        events.asSequence().filter { it.bucketId !in prefs.mutedCalendarIds }.forEach { event ->
-            effectiveEventDates(event,from,until).forEach dateLoop@{ day ->
-                val localMinute = event.start ?: prefs.allDayMinute
-                val start = if(event.zoneId!=null && event.start!=null)
-                    lockedEventInterval(event,day)?.first ?: return@dateLoop
-                else day.atTime(LocalTime.of(localMinute / 60, localMinute % 60)).atZone(localZone).toInstant()
-                val times = if (event.start == null) listOf(start)
-                    else listOfNotNull(prefs.firstLead, prefs.secondLead).distinct().map { start.minusSeconds(it * 60L) }
-                times.filter { it>now && it<=limit && !quietAt(minuteOfDay(it),prefs.quietStart,prefs.quietEnd) }.forEach { at ->
-                    val candidate=Candidate(event,at)
-                    if(earliest.size<120) earliest.add(candidate)
-                    else if(at<earliest.peek().whenAt) { earliest.poll();earliest.add(candidate) }
-                }
-            }
-        }
-        val candidates=earliest.sortedBy { it.whenAt }
-        val planned = candidates.map { candidate -> UUID.randomUUID().toString() to candidate }
-        if (!store.edit().putStringSet("tokens", planned.map { it.first }.toSet())
-                .putBoolean("enabled", true)
-                .putInt("quietStart", prefs.quietStart ?: -1)
-                .putInt("quietEnd", prefs.quietEnd ?: -1)
-                .putInt("snooze", prefs.snoozeMinutes).commit()) return
         planned.forEach { (token, candidate) ->
-            val intent = noticeIntent(context, token).putExtra("title", candidate.event.title).putExtra("due", candidate.whenAt.toEpochMilli())
+            val due = candidate.record.due.toEpochMilli()
+            val intent = noticeIntent(context, token).putExtra("title", candidate.event.title).putExtra("due", due)
             alarmFor(context, token, intent, true)?.let {
-                runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, candidate.whenAt.toEpochMilli(), it) }
+                runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(now.toEpochMilli(),due), it) }
             }
         }
     }
@@ -116,27 +135,38 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
         val store = noticeStore(context)
         synchronized(CalendarNoticeReceiver::class.java) {
             if (!store.getBoolean("enabled", false) || token !in store.getStringSet("tokens", emptySet()).orEmpty() || !noticePermissionGranted(context)) return
+            val records = readNoticeRecords(store)
+            val record = records[token] ?: return
+            val intentDue = intent.getLongExtra("due", -1L)
+            if (intentDue != record.due.toEpochMilli()) return
+            val now = Instant.now()
+            if (now.isBefore(record.due) || now.isAfter(record.due.plusSeconds(NOTICE_LATE_SECONDS))) return
+            val localZone = ZoneId.systemDefault()
             val q1 = store.getInt("quietStart", -1).takeIf { it >= 0 }
             val q2 = store.getInt("quietEnd", -1).takeIf { it >= 0 }
             val notificationManager = context.getSystemService(NotificationManager::class.java)
             if (intent.action == SNOOZE_ACTION) {
+                if (!record.delivered) return
+                val due = Instant.ofEpochMilli(now.plusSeconds(store.getInt("snooze", 5).coerceIn(1, 60) * 60L).toEpochMilli())
+                if (quietAt(noticeMinute(due,localZone), q1, q2)) {
+                    notificationManager.cancel(token,1)
+                    return
+                }
+                // Save the accepted snooze before replacing the platform alarm.
+                val update=record.copy(due=due,snoozed=true,delivered=false)
+                if (!store.edit().putString("records",encodeNoticeRecords(records + (token to update))).commit()) return
                 notificationManager.cancel(token, 1)
-                val due = Instant.now().plusSeconds(store.getInt("snooze", 5).coerceIn(1, 60) * 60L)
-                if (quietAt(minuteOfDay(due), q1, q2)) return
                 val next = noticeIntent(context, token).putExtra("title", title).putExtra("due", due.toEpochMilli())
                 alarmFor(context, token, next, true)?.let {
                     runCatching { context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due.toEpochMilli(), it) }
                 }
                 return
             }
-            if (intent.action != NOTICE_ACTION || quietAt(minuteOfDay(Instant.now()), q1, q2)) return
-            val due = intent.getLongExtra("due", -1L)
-            // Avoid delivering an outdated reminder long after OS postponement.
-            if (due < 0 || Instant.now().toEpochMilli() - due > 60L * 60 * 1000) return
+            if (intent.action != NOTICE_ACTION || record.delivered || quietAt(noticeMinute(now,localZone), q1, q2)) return
             ensureCalendarNoticeChannel(context)
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val snooze = PendingIntent.getBroadcast(context, 0, noticeIntent(context, token, SNOOZE_ACTION).putExtra("title", title),
+            val snooze = PendingIntent.getBroadcast(context, 0, noticeIntent(context, token, SNOOZE_ACTION).putExtra("title", title).putExtra("due", intentDue),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val minutes = store.getInt("snooze", 5)
             val notification = Notification.Builder(context, CALENDAR_NOTICE_CHANNEL)
@@ -145,6 +175,7 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(Notification.Builder(context, CALENDAR_NOTICE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Calendar reminder").build())
                 .setContentIntent(open).addAction(Notification.Action.Builder(null, "Snooze ${minutes}m", snooze).build()).build()
+            if (!store.edit().putString("records",encodeNoticeRecords(records + (token to record.copy(delivered=true)))).commit()) return
             runCatching { notificationManager.notify(token, 1, notification) }
         }
     }

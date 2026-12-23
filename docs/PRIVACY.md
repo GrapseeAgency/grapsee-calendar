@@ -1,6 +1,8 @@
 # Where your plans go
 
-Event title, selected date, optional start/end minutes, notes and a random local ID are saved on the device. You do not have to sign in. Neither app asks to read contacts, calls, photos, location, notifications or the system calendar. Neither includes advertising, analytics, crash-reporting SDKs or an app network client. Android does not request INTERNET permission.
+Event title, selected date, optional start/end minutes, notes and a random local ID are saved on the device. You do not have to sign in. Neither app reads your contacts, calls, photos, location, other apps’ notifications or the system calendar. Neither includes advertising, analytics, crash-reporting SDKs or an app network client. Android does not request INTERNET permission.
+
+Android reminders are off by default. If you enable them, Calendar can ask Android for permission to post local reminders. It does not ask until you turn them on, and it has no permission to require exact alarm timing. A reminder can include the saved event title on your device. Its public lock-screen version says only “Calendar reminder”; Android settings control how notifications actually appear. Notes are not included. The debug sample preview does not ask for permission or post reminders. Without Android permission or with reminders off, Calendar still works normally.
 
 Android uses an app-private file in `noBackupFilesDir` with backup disabled in the manifest. On iOS, the app stores the file under Application Support, marks its dedicated directory excluded from backup and writes with complete file protection. Platform/device behavior, transfers, and user-made OS backups are outside the app's control. Do not treat this as a guarantee of secure erasure or an extra user-managed encryption layer.
 

@@ -30,7 +30,7 @@ Calendar is a Grapsee product project alongside the separate Phone and Contacts 
 
 ## What does an event's time mean?
 
-A time is a **floating wall-clock time** on its selected date. An event at 09:00 stays at 09:00 when you travel: it is not a meeting fixed to an instant in another time zone. Dates use the Gregorian calendar; the Home month grid begins on Sunday. A timed event must finish later on the same day. Recurrence, multi-day entries, reminders, invitations and sync are not implemented.
+An event’s time floats with the device by default. Android can also lock a timed event to a chosen time zone, set a repeat rule, or enable local reminders. Android shows locked times in their saved zone, and the exported calendar includes the time-zone rules. The current public iPhone build stores floating times. A timed event still starts and ends on the same calendar date. Invitations, multi-day events and device sync are not available.
 
 ## Project distribution
 

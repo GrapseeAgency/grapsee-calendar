@@ -1,0 +1,65 @@
+package com.grapsee.calendar
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.*
+import org.junit.Test
+
+class CalendarNoticeReconcileTest {
+    private val zone=ZoneId.of("UTC")
+    private val day=LocalDate.of(2027,1,12)
+    private val event=Entry("fictional-meeting","Example meeting",day,600,660,"",EventCategory.WORK)
+    private val prefs=NoticePreferences(localEnabled=true)
+    private val original=Instant.parse("2027-01-12T09:45:00Z")
+    private val now=Instant.parse("2027-01-12T09:46:00Z")
+    private val due=Instant.parse("2027-01-12T09:50:00Z")
+    private val record=NoticeRecord(NoticeIdentity(event.id,day,original),due,true)
+    private fun restored(records:List<NoticeRecord> = listOf(record),events:List<Entry> = listOf(event),
+        config:NoticePreferences=prefs,at:Instant=now) = restoreNoticeSnoozes(records,events,config,at,zone)
+
+    @Test fun lastOriginalAlertIsPastButLiveSnoozeRestores(){
+        // Exact 7ef0653 reopens by cancelling every alarm, then schedules only future original times.
+        assertTrue(originalNoticeTimes(event,day,prefs,zone).filter{it>now}.isEmpty())
+        assertEquals(due,restored().single().record.due)
+    }
+    @Test fun deletedDisabledAndMutedDoNotRestore(){
+        assertTrue(restored(events=emptyList()).isEmpty())
+        assertTrue(restored(config=prefs.copy(localEnabled=false)).isEmpty())
+        assertTrue(restored(config=prefs.copy(mutedCalendarIds=setOf("work"))).isEmpty())
+    }
+    @Test fun changedTitleUsesCurrentEventButTimingEditsInvalidate(){
+        assertEquals("Updated example",restored(events=listOf(event.copy(title="Updated example"))).single().event.title)
+        assertTrue(restored(events=listOf(event.copy(start=615))).isEmpty())
+        assertTrue(restored(events=listOf(event.copy(day=day.plusDays(1)))).isEmpty())
+        assertTrue(restored(config=prefs.copy(firstLead=30)).isEmpty())
+    }
+    @Test fun deliveredExpiredAndUnrelatedRecordsDoNotReplay(){
+        assertTrue(restored(records=listOf(record.copy(delivered=true))).isEmpty())
+        assertTrue(restored(records=listOf(record.copy(snoozed=false))).isEmpty())
+        assertTrue(restored(at=due.plusSeconds(NOTICE_LATE_SECONDS)).isEmpty())
+        assertTrue(restored(records=listOf(record.copy(due=now.plusSeconds(NOTICE_LATE_SECONDS+1)))).isEmpty())
+    }
+    @Test fun lateButUnexpiredSnoozeCanRecoverAfterRestart(){
+        assertEquals(due,restored(at=due.plusSeconds(120)).single().record.due)
+    }
+    @Test fun quietHoursSuppressRestoredSnoozes(){
+        assertTrue(restored(config=prefs.copy(quietStart=585,quietEnd=600)).isEmpty())
+        assertTrue(restored(config=prefs.copy(quietStart=595,quietEnd=605),at=Instant.parse("2027-01-12T09:56:00Z")).isEmpty())
+        assertTrue(quietAt(5,1320,420))
+        assertFalse(quietAt(600,1320,420))
+    }
+    @Test fun recurrenceRuleAndLockedZoneAreRevalidated(){
+        val base=event.copy(day=day.minusWeeks(1),repeat=CalendarRepeat(RepeatUnit.WEEKS),zoneId="UTC")
+        assertEquals(due,restored(events=listOf(base)).single().record.due)
+        assertTrue(restored(events=listOf(base.copy(repeat=CalendarRepeat(RepeatUnit.WEEKS,interval=2)))).isEmpty())
+        assertTrue(restored(events=listOf(base.copy(zoneId="America/New_York"))).isEmpty())
+    }
+    @Test fun capacityDeduplicationAndContentFreeRecords(){
+        assertEquals(1,restored(records=List(125){record}).size)
+        val events=List(130){event.copy(id="fixture-${it}")}
+        val records=events.map{record.copy(identity=record.identity.copy(eventId=it.id))}
+        assertEquals(NOTICE_CAPACITY,restored(records,events).size)
+        assertFalse(record.toString().contains(event.title))
+    }
+}

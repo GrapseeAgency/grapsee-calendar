@@ -1,0 +1,52 @@
+package com.grapsee.calendar
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+
+/** No event content is persisted by this record. */
+internal data class NoticeIdentity(val eventId: String, val day: LocalDate, val originalAt: Instant)
+internal data class NoticeRecord(val identity: NoticeIdentity, val due: Instant, val snoozed: Boolean = false, val delivered: Boolean = false)
+internal data class NoticeCandidate(val event: Entry, val record: NoticeRecord)
+internal const val NOTICE_CAPACITY = 120
+internal const val NOTICE_LATE_SECONDS = 3600L
+
+internal fun noticeMinute(at: Instant, zone: ZoneId): Int = at.atZone(zone).let { it.hour * 60 + it.minute }
+internal fun quietAt(minute: Int, start: Int?, end: Int?): Boolean =
+    start != null && end != null && start != end &&
+        if (start < end) minute in start until end else minute >= start || minute < end
+
+internal fun originalNoticeTimes(event: Entry, day: LocalDate, prefs: NoticePreferences, localZone: ZoneId): List<Instant> {
+    val localMinute = event.start ?: prefs.allDayMinute
+    val start = if (event.zoneId != null && event.start != null)
+        lockedEventInterval(event, day)?.first ?: return emptyList()
+    else day.atTime(LocalTime.of(localMinute / 60, localMinute % 60)).atZone(localZone).toInstant()
+    return if (event.start == null) listOf(start)
+        else listOfNotNull(prefs.firstLead, prefs.secondLead).distinct().map { start.minusSeconds(it * 60L) }
+}
+
+/** Restored snoozes must still correspond to a valid original reminder, not merely an existing series ID.
+ * Refreshes use the current event object (including current title); no content is stored in a record.
+ */
+internal fun restoreNoticeSnoozes(
+    records: Collection<NoticeRecord>, events: List<Entry>, prefs: NoticePreferences, now: Instant, localZone: ZoneId,
+): List<NoticeCandidate> {
+    if (!prefs.localEnabled) return emptyList()
+    val current = events.associateBy { it.id }
+    return records.asSequence().filter { it.snoozed && !it.delivered && it.due > it.identity.originalAt &&
+        it.due > now.minusSeconds(NOTICE_LATE_SECONDS) && it.due <= now.plusSeconds(NOTICE_LATE_SECONDS) }
+        .mapNotNull { record ->
+            val event = current[record.identity.eventId] ?: return@mapNotNull null
+            if (event.bucketId in prefs.mutedCalendarIds) return@mapNotNull null
+            val day = record.identity.day
+            if (effectiveEventDates(event, day, day).none()) return@mapNotNull null
+            if (record.identity.originalAt !in originalNoticeTimes(event, day, prefs, localZone)) return@mapNotNull null
+            // An existing snooze is not an exemption from newly enabled quiet hours.
+            val effectiveDelivery = maxOf(now, record.due)
+            if (quietAt(noticeMinute(record.due, localZone), prefs.quietStart, prefs.quietEnd) ||
+                quietAt(noticeMinute(effectiveDelivery, localZone), prefs.quietStart, prefs.quietEnd)) return@mapNotNull null
+            NoticeCandidate(event, record)
+        }
+        .sortedBy { it.record.due }.distinctBy { it.record.identity }.take(NOTICE_CAPACITY).toList()
+}
