@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +39,8 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 open class MainActivity : ComponentActivity() {
@@ -51,6 +55,7 @@ open class MainActivity : ComponentActivity() {
     protected open fun calendarMinute(): Int = minuteProvider()
     protected open fun calendarStore(context: Context): Store = storeProvider(context)
     protected open fun loadCalendar(store: Store): List<Entry> = store.load()
+    internal open fun workspaceDefaults(): CalendarWorkspace = CalendarWorkspace()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,16 +74,11 @@ open class MainActivity : ComponentActivity() {
                         surface = Color(0xfffaf9f4),
                     )
             MaterialTheme(colorScheme = colors) {
-                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar)
+                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults)
             }
         }
     }
 }
-
-private val dayLabel = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
-
-private fun clock(m: Int) =
-    LocalTime.of(m / 60, m % 60).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 
 @Composable
 private fun CalendarScreen(
@@ -86,11 +86,17 @@ private fun CalendarScreen(
     clockMinute: () -> Int,
     openStore: (Context) -> Store,
     loadEvents: (Store) -> List<Entry>,
+    openDefaults: () -> CalendarWorkspace,
 ) {
     val ctx = LocalContext.current
     val store = remember { openStore(ctx.applicationContext) }
+    val fallbackWorkspace = remember { openDefaults() }
     val scope = rememberCoroutineScope()
+    val stateHolder = rememberSaveableStateHolder()
+    val settingsWrites = remember { Mutex() }
     var data by remember { mutableStateOf<List<Entry>>(emptyList()) }
+    var workspace by remember { mutableStateOf(fallbackWorkspace) }
+    var workspaceReady by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var exportWriting by remember { mutableStateOf(false) }
@@ -98,6 +104,28 @@ private fun CalendarScreen(
     var retry by remember { mutableIntStateOf(0) }
     var today by remember { mutableStateOf(initialDate()) }
     var nowMinute by remember { mutableIntStateOf(clockMinute()) }
+    var dayKey by rememberSaveable { mutableStateOf(today.toString()) }
+    val day = LocalDate.parse(dayKey)
+    var routes by rememberSaveable { mutableStateOf(arrayListOf("home")) }
+    val current = routes.last()
+    fun push(key: String) { if (routes.last() != key) routes = ArrayList(routes + key) }
+    fun back() { if (routes.size > 1 && !busy) routes = ArrayList(routes.dropLast(1)) }
+    fun home() { routes = arrayListOf("home") }
+    BackHandler(routes.size > 1) { back() }
+
+    var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editorId by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftId by rememberSaveable { mutableStateOf("") }
+    var draftDayKey by rememberSaveable { mutableStateOf(day.toString()) }
+    var draftMinute by rememberSaveable { mutableStateOf<Int?>(null) }
+    var draftText by rememberSaveable { mutableStateOf("") }
+    var draftTemplate by rememberSaveable { mutableStateOf<String?>(null) }
+    var duplicateOf by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var includeNotes by rememberSaveable { mutableStateOf(false) }
+    var exportSnapshot by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+
     LaunchedEffect(Unit) {
         while (true) {
             today = initialDate()
@@ -105,34 +133,79 @@ private fun CalendarScreen(
             delay(15_000)
         }
     }
-    var dayKey by rememberSaveable { mutableStateOf(today.toString()) }
-    val day = LocalDate.parse(dayKey)
-    var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var draftDayKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var draftMinute by rememberSaveable { mutableStateOf<Int?>(null) }
-    fun newDraft(target: LocalDate, minute: Int?) {
-        if (!ready || busy) return
-        draftDayKey = target.toString()
-        draftMinute = minute?.coerceIn(0, 1438)
-        editing = "new"
-    }
-    var removing by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(retry) {
         ready = false
+        workspaceReady = false
+        val prefs = withContext(Dispatchers.IO) { runCatching { store.workspace.load(fallbackWorkspace) } }
+        workspace = prefs.getOrDefault(fallbackWorkspace)
+        workspaceReady = prefs.isSuccess
         runCatching { withContext(Dispatchers.IO) { loadEvents(store) } }
             .onSuccess {
                 data = it
                 ready = true
-                error = null
+                error = if (workspaceReady) null else "Settings could not be opened. Your saved settings have not been replaced."
             }
-            .onFailure {
-                error = "Could not open your calendar. Your saved file has not been replaced."
-            }
+            .onFailure { error = "Could not open your calendar. Your saved file has not been replaced." }
+    }
+
+    fun showDetail(event: Entry) {
+        if (!ready || busy) return
+        detailId = event.id
+        push("detail")
+    }
+    fun newDraft(target: LocalDate, minute: Int? = null, title: String = "", copy: Entry? = null) {
+        if (!ready || busy) return
+        stateHolder.removeState("editor")
+        editorId = null
+        draftId = UUID.randomUUID().toString()
+        draftDayKey = target.toString()
+        draftMinute = minute?.coerceIn(0, 1438)
+        draftText = title.take(160)
+        draftTemplate = null
+        duplicateOf = copy?.id
+        push("editor")
+    }
+    fun edit(event: Entry) {
+        stateHolder.removeState("editor")
+        editorId = event.id
+        draftId = event.id
+        draftDayKey = event.day.toString()
+        draftTemplate = null
+        duplicateOf = null
+        push("editor")
+    }
+    fun updateWorkspace(next: CalendarWorkspace) {
+        if (!workspaceReady) {
+            error = "Saved settings could not be opened; this change was not saved."
+            return
+        }
+        val before = workspace
+        workspace = next
+        scope.launch {
+            runCatching { settingsWrites.withLock { withContext(Dispatchers.IO) { store.workspace.save(next) } } }
+                .onFailure {
+                    if (workspace == next) workspace = before
+                    error = it.message?.takeIf(String::isNotBlank) ?: "Could not save these settings."
+                }
+        }
+    }
+    fun persist(next: List<Entry>, then: () -> Unit) {
+        if (!ready || busy) return
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { store.save(next) } }
+                .onSuccess {
+                    data = next.sortedWith(Entry.order)
+                    busy = false
+                    then()
+                }
+                .onFailure { error = "Could not save the change. Please try again." }
+            busy = false
+        }
     }
     fun acceptExport(destination: Uri?, snapshot: ByteArray?) {
         if (exportWriting) return
         exportWriting = true
-        // The calendar owns an accepted file write, even if the editor is dismissed.
         val appContext = ctx.applicationContext
         launchCalendarDocumentWrite(
             scope, Dispatchers.IO, destination, snapshot,
@@ -146,324 +219,161 @@ private fun CalendarScreen(
                 onSuccess = {
                     when (it) {
                         CalendarDocumentResult.CANCELLED -> null
-                        CalendarDocumentResult.NO_SNAPSHOT ->
-                            "This export was interrupted. Tap Save .ics file again."
+                        CalendarDocumentResult.NO_SNAPSHOT -> "This export was interrupted. Tap Save .ics file again."
                         CalendarDocumentResult.SAVED -> "Event file saved."
                     }
                 },
-                onFailure = {
-                    "Could not finish writing the event file. Check the selected folder before trying again."
-                },
+                onFailure = { "Could not finish writing the event file. Check the destination." },
             )
             if (message != null) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
         }
     }
-    fun persist(next: List<Entry>, then: () -> Unit) {
-        if (!ready || busy) return
-        busy = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { store.save(next) } }
-                .onSuccess {
-                    data = next.sortedWith(Entry.order)
-                    then()
-                }
-                .onFailure { error = "Could not save the change. Please try again." }
-            busy = false
-        }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
+        val snapshot = exportSnapshot
+        exportSnapshot = null
+        acceptExport(uri, snapshot)
     }
-    CalendarHome(
-        day = day,
-        today = today,
-        entries = data,
-        ready = ready,
-        busy = busy,
-        onChooseDay = { dayKey = it.toString() },
-        onToday = {
-            today = initialDate()
-            nowMinute = clockMinute()
-            dayKey = today.toString()
-        },
-        onNew = { newDraft(day, null) },
-        onOpen = { if (ready && !busy) editing = it.id },
-        currentMinute = nowMinute,
-        onNewAt = ::newDraft,
-    )
-    val editId = editing
-    if (ready && editId != null) {
-        val event = data.find { it.id == editId }
-        if (editId == "new" || event != null)
-            key(editId) {
-                EventEditor(
-                    event,
-                    if (editId == "new") draftDayKey?.let { LocalDate.parse(it) } ?: day else day,
-                    busy,
-                    { if (!busy) editing = null },
-                    { e ->
-                        persist(data.filterNot { it.id == e.id } + e) {
-                            dayKey = e.day.toString()
-                            editing = null
-                        }
+    fun requestExport(id: String) {
+        if (exportWriting) return
+        includeNotes = false
+        exportTarget = id
+    }
+
+    CompositionLocalProvider(LocalCalendarWorkspace provides workspace) {
+        val dark = calendarDarkTheme()
+        val selectedColors = if (dark) darkColorScheme(primary = Color(0xffa9c0ff)) else
+            lightColorScheme(primary = Color(0xff305cb8), surface = Color(0xfffaf9f4), background = Color(0xfffaf9f4))
+        MaterialTheme(colorScheme = selectedColors) {
+            stateHolder.SaveableStateProvider(current) {
+                when (current) {
+                    "home" -> CalendarHome(
+                        day = day, today = today, entries = data, ready = ready, busy = busy,
+                        onChooseDay = { dayKey = it.toString() },
+                        onToday = { today = initialDate(); nowMinute = clockMinute(); dayKey = today.toString() },
+                        onNew = { newDraft(day) },
+                        onOpen = ::showDetail,
+                        currentMinute = nowMinute,
+                        onNewAt = { date, minute -> newDraft(date, minute) },
+                        onSearch = { push("search") },
+                        onCalendars = { push("calendars") },
+                        onSettings = { push("settings") },
+                    )
+                    "search" -> CalendarSearchScreen(
+                        data, workspace.calendars, today, "", ::back, ::showDetail,
+                        { text -> newDraft(day, title = text) }, { push("settings") },
+                    )
+                    "calendars" -> CalendarSetsScreen(data, workspace, ::updateWorkspace, ::back) { push("settings") }
+                    "templates" -> CalendarTemplatesScreen(
+                        workspace, ::updateWorkspace, ::back,
+                        { template ->
+                            val updated = template.copy(uses = if (template.uses == Int.MAX_VALUE) Int.MAX_VALUE else template.uses + 1)
+                            updateWorkspace(workspace.copy(templates = listOf(updated) + workspace.templates.filterNot { it.id == updated.id }))
+                            if (routes.size >= 2 && routes[routes.lastIndex - 1] == "editor") back()
+                            else newDraft(day)
+                            stateHolder.removeState("editor")
+                            editorId = null
+                            draftId = UUID.randomUUID().toString()
+                            duplicateOf = null
+                            draftTemplate = template.id
+                        }, { push("settings") },
+                    )
+                    "settings" -> CalendarSettingsScreen(
+                        workspace, data.size, store.storageBytes(), ::updateWorkspace, ::back,
+                        { if (data.isEmpty()) error = "There are no saved events to export." else requestExport("all") },
+                        { newDraft(day) },
+                    )
+                    "detail" -> {
+                        val event = data.firstOrNull { it.id == detailId }
+                        if (event == null) {
+                            LaunchedEffect(ready) { if (ready) back() }
+                        } else CalendarEventDetail(
+                            event, workspace.bucket(event.bucketId).name, ::back, { edit(event) },
+                            { requestExport(event.id) }, { newDraft(event.day, copy = event) },
+                            { removing = event.id }, { newDraft(event.day) }, { push("settings") },
+                        )
+                    }
+                    "editor" -> {
+                        val saved = data.firstOrNull { it.id == editorId }
+                        val targetDay = LocalDate.parse(draftDayKey)
+                        val default = workspace.bucket(workspace.defaultCalendarId)
+                        val template = workspace.templates.firstOrNull { it.id == draftTemplate }
+                        val copied = data.firstOrNull { it.id == duplicateOf }
+                        val start = draftMinute
+                        val seed = saved ?: template?.draft(targetDay, draftId)
+                            ?: copied?.copy(id = draftId, title = (copied.title.take(153) + " copy"))
+                            ?: Entry(draftId, draftText, targetDay, start,
+                                start?.let { (it + workspace.defaultDuration).coerceAtMost(1439) },
+                                "", default.category, calendarId = default.id)
+                        if (ready && (editorId == null || saved != null)) CalendarEventForm(
+                            saved, seed, workspace.calendars, busy,
+                            onCancel = { back() },
+                            onSave = { event ->
+                                persist(data.filterNot { it.id == event.id } + event) {
+                                    dayKey = event.day.toString()
+                                    if (saved != null) { detailId = event.id; back() } else home()
+                                }
+                            }, onTemplates = { push("templates") }, onSettings = { push("settings") },
+                        )
+                    }
+                }
+            }
+
+            removing?.let { id ->
+                AlertDialog(onDismissRequest = { if (!busy) removing = null },
+                    title = { Text("Delete this event?") }, text = { Text("It will be removed from this device.") },
+                    confirmButton = {
+                        TextButton(enabled = !busy, onClick = {
+                            persist(data.filterNot { it.id == id }) { removing = null; back() }
+                        }) { Text("Delete") }
                     },
-                    { removing = event?.id },
-                    exportWriting = exportWriting,
-                    onDocumentChosen = ::acceptExport,
-                    suggestedMinute = draftMinute.takeIf { editId == "new" },
+                    dismissButton = { TextButton(enabled = !busy, onClick = { removing = null }) { Text("Keep event") } },
                 )
             }
-    }
-    removing?.let { id ->
-        AlertDialog(
-            onDismissRequest = { if (!busy) removing = null },
-            title = { Text("Delete this event?") },
-            text = { Text("It will be removed from this device.") },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy,
-                    onClick = {
-                        persist(data.filterNot { it.id == id }) {
-                            removing = null
-                            editing = null
-                        }
-                    },
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !busy, onClick = { removing = null }) { Text("Keep event") }
-            },
-        )
-    }
-    error?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { if (ready) error = null },
-            title = { Text("Calendar unavailable") },
-            text = { Text(msg) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (!ready) retry++
-                        error = null
-                    }
-                ) {
-                    Text(if (ready) "OK" else "Retry")
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun EventEditor(
-    event: Entry?,
-    selectedDay: LocalDate,
-    busy: Boolean,
-    cancel: () -> Unit,
-    save: (Entry) -> Unit,
-    delete: () -> Unit,
-    exportWriting: Boolean,
-    onDocumentChosen: (Uri?, ByteArray?) -> Unit,
-    suggestedMinute: Int? = null,
-) {
-    val ctx = LocalContext.current
-    var title by rememberSaveable { mutableStateOf(event?.title ?: "") }
-    var notes by rememberSaveable { mutableStateOf(event?.notes ?: "") }
-    var date by rememberSaveable { mutableStateOf((event?.day ?: selectedDay).toString()) }
-    var allDay by rememberSaveable { mutableStateOf(event?.start == null && suggestedMinute == null) }
-    var start by rememberSaveable { mutableIntStateOf(event?.start ?: suggestedMinute ?: 540) }
-    var end by rememberSaveable {
-        mutableIntStateOf(event?.end ?: suggestedMinute?.let { (it + 60).coerceAtMost(1439) } ?: 600)
-    }
-    var category by rememberSaveable { mutableStateOf(event?.category ?: EventCategory.GENERAL) }
-    var categoryMenu by remember { mutableStateOf(false) }
-    var warning by rememberSaveable { mutableStateOf<String?>(null) }
-    fun pickTime(m: Int, onDone: (Int) -> Unit) {
-        TimePickerDialog(
-                ctx,
-                { _, h, min -> onDone(h * 60 + min) },
-                m / 60,
-                m % 60,
-                android.text.format.DateFormat.is24HourFormat(ctx),
-            )
-            .show()
-    }
-    Dialog(onDismissRequest = { if (!busy) cancel() }) {
-        Surface(shape = RoundedCornerShape(20.dp)) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    if (event == null) "New event" else "Edit event",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                OutlinedTextField(
-                    title,
-                    { if (it.length <= 160) title = it },
-                    singleLine = true,
-                    label = { Text("Title") },
-                )
-                OutlinedButton(
-                    onClick = {
-                        val d = LocalDate.parse(date)
-                        DatePickerDialog(
-                                ctx,
-                                { _, y, m, n -> date = LocalDate.of(y, m + 1, n).toString() },
-                                d.year,
-                                d.monthValue - 1,
-                                d.dayOfMonth,
-                            )
-                            .show()
-                    }
-                ) {
-                    Text(dayLabel.format(LocalDate.parse(date)))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("All day", Modifier.weight(1f))
-                    Switch(
-                        checked = allDay,
-                        onCheckedChange = { allDay = it },
-                        modifier = Modifier.semantics { contentDescription = "All day" },
-                    )
-                }
-                if (!allDay) {
-                    TextButton(onClick = { pickTime(start) { start = it } }) {
-                        Text("Starts: " + clock(start))
-                    }
-                    TextButton(onClick = { pickTime(end) { end = it } }) {
-                        Text("Ends: " + clock(end))
-                    }
-                }
-                OutlinedTextField(
-                    notes,
-                    { if (it.length <= 4000) notes = it },
-                    label = { Text("Notes (optional)") },
-                    maxLines = 4,
-                )
-                Box {
-                    OutlinedButton(onClick = { categoryMenu = true }, enabled = !busy) {
-                        Text("Calendar: " + category.label)
-                    }
-                    DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
-                        EventCategory.entries.forEach { item ->
-                            DropdownMenuItem(text = { Text(item.label) }, onClick = {
-                                category = item
-                                categoryMenu = false
-                            })
-                        }
-                    }
-                }
-                warning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        runCatching {
-                                Entry.create(
-                                    title,
-                                    LocalDate.parse(date),
-                                    if (allDay) null else start,
-                                    if (allDay) null else end,
-                                    notes,
-                                    event?.id ?: UUID.randomUUID().toString(),
-                                    category,
-                                )
+            exportTarget?.let { id ->
+                val selected = data.firstOrNull { it.id == id }
+                AlertDialog(
+                    onDismissRequest = { exportTarget = null },
+                    title = { Text(if (id == "all") "Export Calendar" else "Export saved event") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text(selected?.title ?: "${data.size} saved events")
+                            Row(Modifier.fillMaxWidth().toggleable(includeNotes, role = Role.Checkbox,
+                                onValueChange = { includeNotes = it }), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = includeNotes, onCheckedChange = null)
+                                Text("Include saved notes")
                             }
-                            .onSuccess(save)
-                            .onFailure { warning = it.message }
+                            Text(if (includeNotes) "The full saved notes will be included." else "Saved notes are not included.")
+                        }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (busy) "Saving…" else "Save event")
-                }
-                if (event != null)
-                    EventExportPanel(
-                        event, enabled = !busy && !exportWriting, onDocumentChosen = onDocumentChosen,
-                    )
-                Row {
-                    TextButton(enabled = !busy, onClick = cancel) { Text("Cancel") }
-                    if (event != null)
-                        TextButton(enabled = !busy, onClick = delete) { Text("Delete event") }
-                }
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val out = runCatching {
+                                if (id == "all") CalendarExport.calendar(data, includeNotes)
+                                else CalendarExport.bytes(requireNotNull(selected), includeNotes)
+                            }
+                            exportTarget = null
+                            out.onSuccess {
+                                exportSnapshot = it
+                                try { picker.launch(if (id == "all") "Grapsee-Calendar.ics" else "Grapsee-event.ics") }
+                                catch (_: ActivityNotFoundException) {
+                                    exportSnapshot = null
+                                    error = "No document picker is available."
+                                }
+                            }.onFailure { error = "Could not prepare this calendar export." }
+                        }) { Text("Save .ics file") }
+                    },
+                    dismissButton = { TextButton(onClick = { exportTarget = null }) { Text("Cancel") } },
+                )
+            }
+            error?.let { msg ->
+                AlertDialog(
+                    onDismissRequest = { if (ready) error = null },
+                    title = { Text("Calendar unavailable") }, text = { Text(msg) },
+                    confirmButton = { TextButton(onClick = { if (!ready) retry++; error = null }) {
+                        Text(if (ready) "OK" else "Retry")
+                    } },
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun EventExportPanel(
-    event: Entry,
-    enabled: Boolean,
-    onDocumentChosen: (Uri?, ByteArray?) -> Unit,
-) {
-    // Retain only this selected snapshot while the system picker is open, including rotation.
-    var pending by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var includeNotes by remember(event.id) { mutableStateOf(false) }
-    val canExport = enabled && pending == null
-    val hasNotes = event.notes.isNotEmpty()
-    var status by rememberSaveable { mutableStateOf<String?>(null) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/calendar"),
-    ) { destination ->
-        val export = pending
-        pending = null
-        onDocumentChosen(destination, export)
-    }
-    Text("Export saved event", style = MaterialTheme.typography.titleMedium)
-    Text(event.title, style = MaterialTheme.typography.bodyMedium)
-    Text(
-        dayLabel.format(event.day) + " · " +
-            (event.start?.let { clock(it) + " – " + clock(requireNotNull(event.end)) } ?: "All day"),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Text(
-        "The file includes this saved title, date, time (if set), local event ID and export time. " +
-            "Unsaved edits are never included.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    if (hasNotes) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(
-                    value = includeNotes,
-                    enabled = canExport,
-                    role = Role.Checkbox,
-                    onValueChange = { includeNotes = it },
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = includeNotes, onCheckedChange = null, enabled = canExport)
-            Text("Include saved notes")
-        }
-    }
-    Text(
-        when {
-            !hasNotes -> "This event has no saved notes."
-            includeNotes -> "The full saved notes will be included in this file."
-            else -> "Saved notes are not included."
-        },
-        style = MaterialTheme.typography.bodySmall,
-    )
-    OutlinedButton(
-        enabled = canExport,
-        onClick = {
-            status = null
-            val exportNotes = hasNotes && includeNotes
-            includeNotes = false
-            try {
-                pending = CalendarExport.bytes(event, includeNotes = exportNotes)
-                launcher.launch("grapsee-event.ics")
-            } catch (_: ActivityNotFoundException) {
-                pending = null
-                status = "This device has no file picker for calendar files."
-            } catch (_: IllegalArgumentException) {
-                pending = null
-                status = "Could not prepare the saved event for export."
-            }
-        },
-    ) {
-        Text("Save .ics file")
-    }
-    status?.let {
-        Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

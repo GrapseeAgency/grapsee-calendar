@@ -181,8 +181,12 @@ internal fun CalendarHome(
     onOpen: (Entry) -> Unit,
     currentMinute: Int = LocalTime.now().let { it.hour * 60 + it.minute },
     onNewAt: (LocalDate, Int?) -> Unit = { _, _ -> onNew() },
+    onSearch: () -> Unit,
+    onCalendars: () -> Unit,
+    onSettings: () -> Unit,
 ) {
-    val colors = if (isSystemInDarkTheme()) darkHome else lightHome
+    val prefs = LocalCalendarWorkspace.current
+    val colors = if (calendarDarkTheme()) darkHome else lightHome
     val context = LocalContext.current
     var mode by rememberSaveable { mutableStateOf(CalendarMode.MONTH) }
     var timelineReset by rememberSaveable { mutableIntStateOf(0) }
@@ -192,17 +196,12 @@ internal fun CalendarHome(
         CalendarMode.WEEK -> "week"
         else -> null
     }
-    var dialog by rememberSaveable { mutableStateOf<String?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var hiddenCategories by rememberSaveable { mutableIntStateOf(0) }
-    val visible = remember(entries, hiddenCategories) {
-        entries.filter { hiddenCategories and (1 shl it.category.ordinal) == 0 }
-    }
+    val visible = remember(entries, prefs) { entries.filter(prefs::shows) }
     val period = when (mode) {
         CalendarMode.MONTH, CalendarMode.DAY -> day..day
         CalendarMode.AGENDA -> day..LAST_AGENDA_DAY
         CalendarMode.THREE_DAY -> day..day.plusDays(2)
-        CalendarMode.WEEK -> day.sunday()..day.sunday().plusDays(6)
+        CalendarMode.WEEK -> weekStart(day, prefs.startOnSunday)..weekStart(day, prefs.startOnSunday).plusDays(6)
         CalendarMode.YEAR -> day.withDayOfYear(1)..LocalDate.of(day.year, 12, 31)
     }
     val dayEvents = remember(visible, period, mode) {
@@ -281,16 +280,16 @@ internal fun CalendarHome(
                     Spacer(Modifier.width(5.dp))
                     Glyph(CalendarGlyph.CHEVRON, colors.secondary, Modifier.size(12.dp))
                 }
-                IconButton(onClick = { query = ""; dialog = "search" },
+                IconButton(onClick = onSearch,
                     modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Search events" }) {
                     Glyph(CalendarGlyph.SEARCH, colors.ink, Modifier.size(19.dp))
                 }
-                IconButton(onClick = { dialog = "calendars" },
+                IconButton(onClick = onCalendars,
                     modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Filter calendars" }) {
                     Glyph(CalendarGlyph.LAYERS, if (hiddenCategories == 0) colors.ink else colors.todayInk, Modifier.size(20.dp))
                 }
-                IconButton(onClick = { dialog = "about" },
-                    modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "About Grapsee Calendar" }) {
+                IconButton(onClick = onSettings,
+                    modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Calendar settings" }) {
                     Box(Modifier.size(25.dp).background(colors.avatarSurface, CircleShape), contentAlignment = Alignment.Center) {
                         Glyph(CalendarGlyph.PROFILE, colors.avatarInk, Modifier.size(17.dp))
                     }
@@ -476,66 +475,7 @@ internal fun CalendarHome(
             }
         }
     }
-    when (dialog) {
-        "calendars" -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Calendars") },
-            text = {
-                Column {
-                    EventCategory.entries.forEach { category ->
-                        val bit = 1 shl category.ordinal
-                        val visibleCalendar = hiddenCategories and bit == 0
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .toggleable(visibleCalendar, role = Role.Checkbox,
-                                    onValueChange = { hiddenCategories = hiddenCategories xor bit }),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CalendarDot(categoryColor(category), 8)
-                            Text(category.label, Modifier.weight(1f).padding(start = 10.dp))
-                            Checkbox(checked = visibleCalendar, onCheckedChange = null)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Done") } },
-        )
-        "search" -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Search events") },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
-                    OutlinedTextField(query, { query = it }, label = { Text("Title") }, singleLine = true)
-                    val term = query.trim()
-                    val found = if (term.isEmpty()) emptyList() else visible.filter {
-                        it.title.contains(term, ignoreCase = true)
-                    }
-                    if (term.isNotEmpty() && found.isEmpty())
-                        Text("No matching events", Modifier.padding(top = 12.dp))
-                    if (found.isNotEmpty())
-                        LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                            items(found, key = { it.id }) { result ->
-                                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                                    dialog = null
-                                    onChooseDay(result.day)
-                                    onOpen(result)
-                                }.padding(vertical = 8.dp)) {
-                                    Text(result.title)
-                                    Text(result.day.format(dateFormat), fontSize = 12.sp)
-                                }
-                            }
-                        }
-                }
-            },
-            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Close") } },
-        )
-        "about" -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Grapsee Calendar") },
-            text = { Text("Events are stored in this app and do not sync to Grapsee.") },
-            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Done") } },
-        )
-    }
+
 }
 
 @Composable
@@ -567,7 +507,8 @@ private fun MonthPlate(
     next: LocalDate,
 ) {
     val month = YearMonth.from(selected)
-    val start = month.atDay(1).sunday()
+    val sunday = LocalCalendarWorkspace.current.startOnSunday
+    val start = weekStart(month.atDay(1), sunday)
     val markers = remember(visible) { visible.groupBy { it.day } }
     val currentChoose by rememberUpdatedState(choose)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -590,7 +531,7 @@ private fun MonthPlate(
         ) {
             Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 (0..6).forEach { index ->
-                    val weekday = DayOfWeek.of(if (index == 0) 7 else index)
+                    val weekday = start.plusDays(index.toLong()).dayOfWeek
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         Text(weekday.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
                             color = colors.secondary, fontSize = 11.sp, lineHeight = 15.sp)
@@ -660,7 +601,8 @@ private fun EventCard(
     onOpen: () -> Unit,
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val timeRange = event.start?.let { displayClock(it) + " – " + displayClock(requireNotNull(event.end)) }
+    val prefs = LocalCalendarWorkspace.current
+    val timeRange = event.start?.let { calendarTime(it, prefs.clock24) + " – " + calendarTime(requireNotNull(event.end), prefs.clock24) }
         ?: "All day"
     val minutes = event.start?.let { duration(requireNotNull(event.end) - it) }
     val notes = event.notes.lineSequence().firstOrNull().orEmpty()

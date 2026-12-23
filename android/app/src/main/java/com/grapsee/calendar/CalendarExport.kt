@@ -44,6 +44,19 @@ internal object CalendarExport {
         return buildString { lines.forEach { appendFolded(it) } }.encodeToByteArray()
     }
 
+    fun calendar(events: List<Entry>, includeNotes: Boolean = false): ByteArray {
+        require(events.isNotEmpty()) { "No saved events." }
+        val exportedAt = Instant.now()
+        return buildString {
+            append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Grapsee//Calendar//EN\r\n")
+            events.sortedWith(Entry.order).forEach { event ->
+                val one = bytes(event, includeNotes, exportedAt).decodeToString()
+                append(one.substring(one.indexOf("BEGIN:VEVENT\r\n"), one.lastIndexOf("END:VCALENDAR\r\n")))
+            }
+            append("END:VCALENDAR\r\n")
+        }.encodeToByteArray()
+    }
+
     private fun localTime(day: String, minutes: Int) =
         day + "T" + (minutes / 60).toString().padStart(2, '0') +
             (minutes % 60).toString().padStart(2, '0') + "00"

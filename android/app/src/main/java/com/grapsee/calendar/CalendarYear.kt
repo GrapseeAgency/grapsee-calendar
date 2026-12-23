@@ -42,7 +42,7 @@ internal fun CalendarYear(
 ) {
     val year = day.year
     val locale = Locale.getDefault()
-    val dark = isSystemInDarkTheme()
+    val dark = calendarDarkTheme()
     val paper = if (dark) Color(0xff17191d) else Color(0xfffaf9f4)
     val ink = if (dark) Color(0xfff2f1ec) else Color(0xff161714)
     val muted = if (dark) Color(0xffc5c4bd) else Color(0xff5d5a53)
@@ -52,6 +52,7 @@ internal fun CalendarYear(
         entries.asSequence().filter { it.day.year == year }.groupBy { it.day }
     }
     val totals = remember(byDay) { byDay.values.flatten().groupingBy { it.day.monthValue }.eachCount() }
+    val sunday = LocalCalendarWorkspace.current.startOnSunday
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth().background(paper).testTag("calendar-year")) {
         val columns = when {
@@ -61,7 +62,7 @@ internal fun CalendarYear(
         }
         val scale = (maxWidth.value / 390f).coerceIn(0.93f, 1.18f)
         val dayRowHeight = (16.8f * scale * fontScale.coerceAtLeast(1f)).dp
-        val daySymbol = weekColumns.map { it.getDisplayName(TextStyle.NARROW_STANDALONE, locale) }
+        val daySymbol = (if (sunday) weekColumns else DayOfWeek.values().toList()).map { it.getDisplayName(TextStyle.NARROW_STANDALONE, locale) }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Column(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 15.dp, bottom = 12.dp),
@@ -98,7 +99,7 @@ internal fun CalendarYear(
                                             letterSpacing = 0.sp, textAlign = TextAlign.Center)
                                     }
                                 }
-                                val emptyStart = month.atDay(1).dayOfWeek.value % 7
+                                val emptyStart = if (sunday) month.atDay(1).dayOfWeek.value % 7 else month.atDay(1).dayOfWeek.value - 1
                                 val rowCount = (emptyStart + month.lengthOfMonth() + 6) / 7
                                 repeat(rowCount) { row ->
                                     Row(Modifier.fillMaxWidth().height(dayRowHeight)) {

@@ -70,34 +70,46 @@ class CalendarHomeInstrumentedTest {
 
                 compose.onNodeWithContentDescription("Filter calendars").performClick()
                 compose.onNodeWithText("Work", substring = false).performClick()
-                compose.onNodeWithText("Done").performClick()
+                compose.onNodeWithTag("calendars-back").performClick()
                 compose.onNodeWithText(standup).assertDoesNotExist()
                 compose.onNodeWithText("2 events • 2h 30m").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Filter calendars").performClick()
                 compose.onNodeWithText("Work", substring = false).performClick()
-                compose.onNodeWithText("Done").performClick()
+                compose.onNodeWithTag("calendars-back").performClick()
                 compose.onNodeWithContentDescription("Wednesday, January 13, 2027", substring = true).performClick()
                 compose.onNodeWithText("Wednesday, January 13").assertIsDisplayed()
                 compose.onNodeWithText("Today", substring = false).performClick()
                 compose.onNodeWithText(headline).assertIsDisplayed()
 
                 compose.onNodeWithContentDescription("Search events").performClick()
-                compose.onNode(hasText("Title") and hasSetTextAction()).performTextInput("Morning Review")
-                compose.onNode(hasText(standup) and hasAnyAncestor(isDialog())).performClick()
-                compose.onNodeWithText("Edit event").assertIsDisplayed()
+                compose.onNodeWithTag("search-query").performTextInput("Morning Review")
+                compose.onNodeWithTag("search-result-standup").performClick()
+                compose.onNodeWithTag("event-detail").assertIsDisplayed()
+                compose.onNodeWithTag("event-edit").performClick()
+                compose.onNodeWithTag("event-form").assertIsDisplayed()
                 compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithContentDescription("Back", substring = false).performClick()
+                compose.onNodeWithContentDescription("Back to calendar", substring = false).performClick()
 
                 compose.onNodeWithText("Day", substring = false).performClick()
                 compose.onNodeWithText("Day", substring = false).assertIsSelected()
                 compose.onNodeWithContentDescription("New event").performClick()
-                compose.onNode(hasText("Title") and hasSetTextAction()).performTextInput("Instrumentation event")
-                compose.onNodeWithText("Save event").performClick()
+                compose.onNodeWithTag("event-title").performTextInput("Instrumentation event")
+                compose.onNodeWithTag("event-save").performClick()
                 compose.waitUntil(10_000) { store.load().any { it.title == "Instrumentation event" && it.day == day } }
+                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithTag("calendar-settings").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Back", substring = false).performClick()
+                compose.onNodeWithContentDescription("New event").performClick()
+                compose.onNodeWithTag("event-more-options").performScrollTo().performClick()
+                compose.onNodeWithText("Templates", substring = false).performScrollTo().performClick()
+                compose.onNodeWithTag("event-templates").assertIsDisplayed()
             }
         } finally {
             MainActivity.todayProvider = originalClock
             MainActivity.storeProvider = originalStoreProvider
             AtomicFile(fixtureFile).delete()
+            AtomicFile(File(context.noBackupFilesDir, "$isolatedName.workspace.json")).delete()
         }
     }
 
@@ -138,12 +150,15 @@ class CalendarHomeInstrumentedTest {
                 assertTrue(image.length() > 0)
 
                 compose.onNodeWithText("Weekly Build Review").performClick()
-                compose.onNodeWithText("Edit event").assertIsDisplayed()
+                compose.onNodeWithTag("event-detail").assertIsDisplayed()
+                compose.onNodeWithTag("event-edit").performClick()
+                compose.onNodeWithTag("event-form").assertIsDisplayed()
                 compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithContentDescription("Back", substring = false).performClick()
                 compose.onNodeWithTag("agenda-add-event").performClick()
-                compose.onNodeWithText("New event", substring = false).assertIsDisplayed()
-                compose.onNode(hasText("Title") and hasSetTextAction()).performTextInput("Agenda test addition")
-                compose.onNodeWithText("Save event").performClick()
+                compose.onNodeWithTag("event-form").assertIsDisplayed()
+                compose.onNodeWithTag("event-title").performTextInput("Agenda test addition")
+                compose.onNodeWithTag("event-save").performClick()
                 compose.waitUntil(10_000) { store.load().any { it.title == "Agenda test addition" && it.day == day } }
                 compose.onNodeWithTag("agenda-tab").assertIsSelected()
             }
@@ -151,6 +166,7 @@ class CalendarHomeInstrumentedTest {
             MainActivity.todayProvider = originalClock
             MainActivity.storeProvider = originalStoreProvider
             AtomicFile(fixtureFile).delete()
+            AtomicFile(File(context.noBackupFilesDir, "$isolatedName.workspace.json")).delete()
         }
     }
 
@@ -192,8 +208,11 @@ class CalendarHomeInstrumentedTest {
                 capture("day")
 
                 compose.onNodeWithTag("timeline-event-sample-morning").performClick()
-                compose.onNodeWithText("Edit event").assertIsDisplayed()
+                compose.onNodeWithTag("event-detail").assertIsDisplayed()
+                compose.onNodeWithTag("event-edit").performClick()
+                compose.onNodeWithTag("event-form").assertIsDisplayed()
                 compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithContentDescription("Back", substring = false).performClick()
                 compose.onNodeWithTag("three-day-tab").performClick().assertIsSelected()
                 compose.onNodeWithTag("calendar-timeline-three-day").assertIsDisplayed()
                 compose.onNodeWithTag("timeline-all-day-timelines-iteration").assertIsDisplayed()
@@ -214,10 +233,10 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithText("Month").assertIsSelected()
                 compose.onNodeWithTag("day-tab").performClick().assertIsSelected()
                 compose.onNodeWithTag("timeline-gap-slot-2027-01-12-810").performClick()
-                compose.onNodeWithText("New event").assertIsDisplayed()
-                compose.onNodeWithText("Starts:", substring = true).assertIsDisplayed()
-                compose.onNode(hasText("Title") and hasSetTextAction()).performTextInput("Sample timed addition")
-                compose.onNodeWithText("Save event").performClick()
+                compose.onNodeWithTag("event-form").assertIsDisplayed()
+                compose.onNodeWithTag("event-start").assertIsDisplayed()
+                compose.onNodeWithTag("event-title").performTextInput("Sample timed addition")
+                compose.onNodeWithTag("event-save").performClick()
                 compose.waitUntil(10_000) {
                     store.load().any { event ->
                         event.title == "Sample timed addition" && event.day == schedulePreviewDate && event.start == 810
@@ -229,6 +248,7 @@ class CalendarHomeInstrumentedTest {
             MainActivity.minuteProvider = originalMinute
             MainActivity.storeProvider = originalStore
             AtomicFile(isolated).delete()
+            AtomicFile(File(context.noBackupFilesDir, "$name.workspace.json")).delete()
         }
     }
 

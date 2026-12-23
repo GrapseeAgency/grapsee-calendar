@@ -24,7 +24,12 @@ data class Entry(
     val end: Int?,
     val notes: String,
     val category: EventCategory = EventCategory.GENERAL,
+    val location: String = "",
+    val url: String = "",
+    val calendarId: String? = null,
 ) {
+    val bucketId: String get() = calendarId ?: category.wire
+
     fun validate(): Entry {
         require(
             id.isNotBlank() && title.isNotBlank() && title == title.trim() && title.length <= 160
@@ -32,6 +37,9 @@ data class Entry(
             "Give your event a title of 1–160 characters."
         }
         require(notes.length <= 4000) { "Keep notes under 4,001 characters." }
+        require(location.length <= 240) { "Keep the location under 241 characters." }
+        require(url.length <= 2048 && (url.isBlank() || validEventUrl(url))) { "Use an https:// or http:// link without credentials." }
+        require(calendarId == null || calendarId.matches(Regex("[a-z0-9_-]{1,80}"))) { "Choose a valid local calendar." }
         require(day.year in 1900..2100) { "Choose a date between 1900 and 2100." }
         require(
             (start == null && end == null) ||
@@ -62,3 +70,10 @@ data class Entry(
             )
     }
 }
+
+
+internal fun validEventUrl(value: String): Boolean = runCatching {
+    val uri = java.net.URI(value)
+    uri.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https") &&
+        !uri.host.isNullOrBlank() && uri.rawUserInfo == null
+}.getOrDefault(false)

@@ -134,7 +134,7 @@ internal fun CalendarTimeline(
     resetMarker: Int,
     modifier: Modifier = Modifier,
 ) {
-    val dark = isSystemInDarkTheme()
+    val dark = calendarDarkTheme()
     val colors = if (dark) nightTimeline else warmTimeline
     val locale = Locale.getDefault()
     val singleDay = dates.size == 1

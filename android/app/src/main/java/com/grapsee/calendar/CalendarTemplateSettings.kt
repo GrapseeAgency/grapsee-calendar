@@ -1,0 +1,298 @@
+package com.grapsee.calendar
+
+import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+private data class LibraryColors(val bg:Color,val card:Color,val outline:Color,val ink:Color,val secondary:Color,val blue:Color,val chip:Color)
+@Composable private fun libraryColors():LibraryColors =
+    if (MaterialTheme.colorScheme.background.luminance() < .2f)
+        LibraryColors(Color(0xff17191d),Color(0xff25282e),Color(0xff40434a),Color(0xfff2f1ec),Color(0xffc5c4bd),Color(0xffbdd0ff),Color(0xff283958))
+    else LibraryColors(Color(0xfffaf9f4),Color(0xfffdfcf8),Color(0xffdcd9d1),Color(0xff161714),Color(0xff565550),Color(0xff2858aa),Color(0xffe8edf9))
+private val libraryShape = RoundedCornerShape(10.dp)
+private fun templateColor(c:EventCategory)= when(c) {
+    EventCategory.WORK -> Color(0xff3569d7)
+    EventCategory.PERSONAL -> Color(0xff279f64)
+    EventCategory.FOCUS -> Color(0xff8951cc)
+    else -> Color(0xff92928f)
+}
+private fun clockLabel(m:Int):String = String.format(Locale.ROOT,"%02d:%02d", m / 60,m % 60)
+private fun lengthLabel(start:Int?,end:Int?):String {
+    if (start==null || end==null) return "All day"
+    val d=end-start
+    return listOfNotNull(if(d/60>0) "${d/60}h" else null,if(d%60>0) "${d%60}m" else null).joinToString(" ")
+}
+@Composable private fun LibraryGlyph(kind:String, color:Color, modifier:Modifier=Modifier.size(18.dp)) {
+    Canvas(modifier) {
+        val x=size.width; val y=size.height; val w=1.4.dp.toPx()
+        fun line(a:Float,b:Float,c:Float,d:Float)=drawLine(color,Offset(a*x,b*y),Offset(c*x,d*y),w,StrokeCap.Round)
+        when(kind) {
+            "back" -> { line(.62f,.13f,.28f,.5f);line(.28f,.5f,.62f,.87f) }
+            "next" -> { line(.35f,.20f,.68f,.5f);line(.68f,.5f,.35f,.80f) }
+            "search" -> { drawCircle(color,.29f*x,Offset(.40f*x,.40f*y),style=Stroke(w));line(.60f,.60f,.88f,.88f) }
+            "profile" -> { drawCircle(color,.16f*x,Offset(.5f*x,.30f*y));drawOval(color,Offset(.19f*x,.53f*y),androidx.compose.ui.geometry.Size(.62f*x,.34f*y)) }
+            "menu" -> { listOf(.18f,.5f,.82f).forEach{drawCircle(color,1.2.dp.toPx(),Offset(.5f*x,it*y))} }
+            else -> {line(.5f,.1f,.5f,.9f);line(.1f,.5f,.9f,.5f)}
+        }
+    }
+}
+@Composable private fun LibraryHeader(title:String, colors:LibraryColors,onBack:()->Unit,action:String?=null,onAction:()->Unit={},onSettings:(()->Unit)?=null) {
+    Row(Modifier.fillMaxWidth().heightIn(min=45.dp).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.size(30.dp).clickable(onClick=onBack).semantics{ contentDescription="Back" },contentAlignment=Alignment.Center){LibraryGlyph("back",colors.secondary)}
+        Text(title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=18.sp,color=colors.ink,letterSpacing=(-.3).sp)
+        if(action!=null){ Row(Modifier.clickable(onClick=onAction).padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+            LibraryGlyph("plus",colors.blue,Modifier.size(14.dp)); Spacer(Modifier.width(6.dp));Text(action,fontSize=12.sp,color=colors.blue)
+        }}
+        Box(Modifier.size(30.dp).then(if(onSettings!=null)Modifier.clickable(onClick=onSettings).semantics{contentDescription="Settings"} else Modifier),contentAlignment=Alignment.Center){
+            Box(Modifier.size(24.dp).background(colors.chip,CircleShape),contentAlignment=Alignment.Center){LibraryGlyph("profile",colors.blue,Modifier.size(17.dp))}
+        }
+    }
+    HorizontalDivider(color=colors.outline,thickness=.65.dp)
+}
+@Composable private fun LibraryFooter(label:String,colors:LibraryColors,onClick:()->Unit){
+    HorizontalDivider(color=colors.outline,thickness=.65.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal=13.dp,vertical=10.dp).shadow(1.dp,libraryShape).clip(libraryShape)
+        .background(colors.card).border(.65.dp,colors.outline,libraryShape).clickable(onClick=onClick)
+        .heightIn(min=34.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+        LibraryGlyph("plus",colors.secondary,Modifier.size(14.dp)); Spacer(Modifier.width(9.dp));Text(label,color=colors.secondary,fontSize=12.sp)
+    }
+}
+@Composable private fun LibraryFab(label:String,onClick:()->Unit){
+    Box(Modifier.size(42.dp).shadow(5.dp,CircleShape).clip(CircleShape).background(Color(0xff3267dc)).clickable(onClick=onClick)
+        .semantics{contentDescription=label},contentAlignment=Alignment.Center){ LibraryGlyph("plus",Color.White,Modifier.size(19.dp)) }
+}
+@Composable private fun LibrarySection(s:String,colors:LibraryColors){
+    Text(s,Modifier.fillMaxWidth().padding(top=5.dp,bottom=7.dp),fontSize=11.sp,color=colors.secondary)
+}
+@Composable private fun LibraryChip(s:String,selected:Boolean,c:LibraryColors,onClick:()->Unit){
+    val shape=RoundedCornerShape(18.dp)
+    Text(s,Modifier.clip(shape).background(if(selected)c.chip else c.card)
+        .then(if(selected)Modifier else Modifier.border(.65.dp,c.outline,shape)).clickable(onClick=onClick).padding(horizontal=10.dp,vertical=5.dp),
+        fontSize=11.sp,color=if(selected)c.blue else c.ink)
+}
+
+@Composable
+internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onUse:(CalendarTemplate)->Unit,onSettings:()->Unit){
+    val c=libraryColors()
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("All") }
+    var editing by remember { mutableStateOf<CalendarTemplate?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<CalendarTemplate?>(null) }
+    val found=state.templates.filter { t ->
+        (filter=="All" || filter=="Recent" && t.uses>0 || t.category.label==filter) &&
+        (query.isBlank() || listOf(t.title,t.location,t.notes,t.category.label).any { it.contains(query.trim(),ignoreCase=true) })
+    }
+    val frequent=found.filter { it.uses>0 }.sortedByDescending { it.uses }.take(4)
+    val remaining=found.filter { t -> frequent.none { it.id==t.id } }
+    val create={ editing=null;showEditor=true }
+    BackHandler(onBack=onBack)
+    Column(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing).testTag("event-templates")){
+        LibraryHeader("Event Templates",c,onBack,"Create",create,onSettings)
+        Column(Modifier.padding(horizontal=13.dp,vertical=12.dp)){
+            Row(Modifier.fillMaxWidth().clip(libraryShape).background(c.card).border(.7.dp,c.outline,libraryShape).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+                LibraryGlyph("search",c.secondary,Modifier.size(15.dp))
+                TextField(query,{query=it},Modifier.weight(1f).heightIn(min=35.dp),singleLine=true,placeholder={Text("Search templates...",fontSize=12.sp)},
+                    colors=TextFieldDefaults.colors(focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
+            }
+            Row(Modifier.padding(top=10.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                listOf("All","Work","Personal","Focus","Recent").forEach { v -> LibraryChip(v,v==filter,c){filter=v} }
+            }
+        }
+        HorizontalDivider(color=c.outline,thickness=.7.dp)
+        Box(Modifier.weight(1f)){
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=13.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                if(frequent.isNotEmpty()){
+                    LibrarySection("FREQUENTLY USED (${frequent.size})",c)
+                    frequent.forEach { t -> TemplateCard(t,c,true,{onUse(t)},{editing=t;showEditor=true},{onChange(state.copy(templates=state.templates+t.copy(id=UUID.randomUUID().toString(),title=(t.title+" copy").take(160),uses=0)))},{deleteTarget=t}) }
+                }
+                LibrarySection("ALL RECIPES & TEMPLATES (${remaining.size})",c)
+                remaining.forEach { t -> TemplateCard(t,c,false,{onUse(t)},{editing=t;showEditor=true},{onChange(state.copy(templates=state.templates+t.copy(id=UUID.randomUUID().toString(),title=(t.title+" copy").take(160),uses=0)))},{deleteTarget=t}) }
+                if(found.isEmpty()) Text(if(state.templates.isEmpty())"Create a reusable template for an event you plan often." else "No matching templates.",fontSize=13.sp,color=c.secondary,modifier=Modifier.padding(9.dp))
+                Spacer(Modifier.height(48.dp))
+            }
+            Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)){LibraryFab("Create template",create)}
+        }
+        LibraryFooter("Add new event template...",c,create)
+    }
+    if(showEditor) TemplateEditor(editing,state,c,{showEditor=false}) { t ->
+        onChange(state.copy(templates=if(editing==null)state.templates+t else state.templates.map{if(it.id==t.id)t else it}))
+        showEditor=false
+    }
+    deleteTarget?.let { t -> AlertDialog(onDismissRequest={deleteTarget=null},title={Text("Delete template?")},text={Text(t.title)},confirmButton={TextButton(onClick={onChange(state.copy(templates=state.templates.filterNot{it.id==t.id}));deleteTarget=null}){Text("Delete")}},dismissButton={TextButton(onClick={deleteTarget=null}){Text("Cancel")}}) }
+}
+
+@Composable private fun TemplateCard(t:CalendarTemplate,c:LibraryColors,emphasized:Boolean,onUse:()->Unit,onEdit:()->Unit,onCopy:()->Unit,onDelete:()->Unit){
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().shadow(1.dp,libraryShape).clip(libraryShape).background(c.card).border(.75.dp,c.outline,libraryShape)
+        .height(IntrinsicSize.Min).padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.Top){
+        if(emphasized) Box(Modifier.padding(top=2.dp,end=7.dp).width(3.dp).fillMaxHeight().background(templateColor(t.category),libraryShape))
+        Column(Modifier.weight(1f).clickable(onClick=onEdit).padding(start=if(emphasized)0.dp else 4.dp)){
+            Text(buildAnnotatedString{withStyle(SpanStyle(color=c.ink,fontWeight=FontWeight.SemiBold)){append(t.title)};withStyle(SpanStyle(color=c.secondary)){append(" • "+lengthLabel(t.start,t.end))}},fontSize=13.sp,lineHeight=17.sp)
+            Text(listOfNotNull(t.category.label,t.start?.let { s -> t.end?.let { e -> clockLabel(s)+" – "+clockLabel(e) } },t.location.takeIf{it.isNotBlank()}).joinToString(" • "),fontSize=11.sp,lineHeight=15.sp,color=c.secondary,modifier=Modifier.padding(top=4.dp))
+            if(t.notes.isNotBlank() || t.url.isNotBlank()) Text("Includes: "+listOf(t.notes,t.url).filter{it.isNotBlank()}.joinToString(" • "),fontSize=11.sp,color=c.secondary,lineHeight=15.sp,modifier=Modifier.padding(top=5.dp),maxLines=2)
+        }
+        Text("Use",Modifier.padding(start=7.dp).clip(RoundedCornerShape(6.dp)).background(c.chip).clickable(onClick=onUse).padding(horizontal=8.dp,vertical=4.dp),fontSize=11.sp,color=c.blue,fontWeight=FontWeight.Medium)
+        Box(Modifier.size(25.dp).clickable{menu=true}.semantics{contentDescription="Template options"},contentAlignment=Alignment.Center){
+            LibraryGlyph("menu",c.secondary,Modifier.size(13.dp))
+            DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                DropdownMenuItem(text={Text("Edit")},onClick={menu=false;onEdit()})
+                DropdownMenuItem(text={Text("Duplicate")},onClick={menu=false;onCopy()})
+                DropdownMenuItem(text={Text("Delete")},onClick={menu=false;onDelete()})
+            }
+        }
+    }
+}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun TemplateEditor(existing:CalendarTemplate?,state:CalendarWorkspace,c:LibraryColors,onClose:()->Unit,onSave:(CalendarTemplate)->Unit){
+    val context=LocalContext.current
+    var title by remember { mutableStateOf(existing?.title.orEmpty()) }
+    var selected by remember { mutableStateOf(existing?.calendarId ?: state.defaultCalendarId) }
+    var allDay by remember { mutableStateOf(existing!=null && existing.start==null) }
+    var start by remember { mutableIntStateOf(existing?.start?:540) }
+    var end by remember { mutableIntStateOf(existing?.end?: (540+state.defaultDuration).coerceAtMost(1439)) }
+    var location by remember { mutableStateOf(existing?.location.orEmpty()) }
+    var notes by remember { mutableStateOf(existing?.notes.orEmpty()) }
+    var url by remember { mutableStateOf(existing?.url.orEmpty()) }
+    var drop by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val bucket=state.calendars.firstOrNull{it.id==selected}
+    fun timePicker(m:Int,choose:(Int)->Unit){TimePickerDialog(context,{_,h,min->choose(h*60+min)},m/60,m%60,state.clock24).show()}
+    Dialog(onDismissRequest=onClose){
+        Column(Modifier.fillMaxWidth().heightIn(max=650.dp).clip(RoundedCornerShape(15.dp)).background(c.card)
+            .verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(if(existing==null)"New Template" else "Edit Template",fontSize=19.sp,fontWeight=FontWeight.SemiBold,color=c.ink)
+            OutlinedTextField(title,{title=it.take(160)},label={Text("Title")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+            Box{
+                OutlinedButton(onClick={drop=true}){Text(bucket?.name ?: existing?.category?.label ?: "Calendar")}
+                DropdownMenu(drop,{drop=false}){state.calendars.forEach { b -> DropdownMenuItem(text={Text(b.name)},onClick={selected=b.id;drop=false}) }}
+            }
+            Row(verticalAlignment=Alignment.CenterVertically){Text("All day",Modifier.weight(1f));Switch(allDay,{allDay=it})}
+            if(!allDay){ Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={timePicker(start){ start=it }}){Text("Start "+clockLabel(start))};OutlinedButton(onClick={timePicker(end){ end=it }}){Text("End "+clockLabel(end))}}}
+            OutlinedTextField(location,{location=it.take(500)},label={Text("Location")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(url,{url=it.take(1000)},label={Text("URL")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(notes,{notes=it.take(4000)},label={Text("Notes")},modifier=Modifier.fillMaxWidth(),minLines=2)
+            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+            Row(Modifier.align(Alignment.End)){
+                TextButton(onClick=onClose){Text("Cancel")}
+                Button(onClick={
+                    if(title.trim().isEmpty())error="Enter a title."
+                    else if(!allDay && end<=start)error="End time must be later than start."
+                    else onSave(CalendarTemplate(id=existing?.id?:UUID.randomUUID().toString(),title=title.trim(),category=bucket?.category?:existing?.category?:EventCategory.GENERAL,start=if(allDay)null else start,end=if(allDay)null else end,location=location.trim(),notes=notes.trim(),url=url.trim(),calendarId=bucket?.id,uses=existing?.uses?:0))
+                }){Text("Save")}
+            }
+        }
+    }
+}
+@Composable
+internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit){
+    val c=libraryColors()
+    var choose by remember { mutableStateOf("") }
+    val current=state.calendars.firstOrNull{it.id==state.defaultCalendarId}
+    val localZone=remember { ZonedDateTime.now().format(DateTimeFormatter.ofPattern("z, O",Locale.getDefault())) }
+    val capacity=if(storageBytes>=1048576)String.format(Locale.US,"%.1f MB",storageBytes/1048576.0) else String.format(Locale.US,"%.1f KB",storageBytes/1024.0)
+    val version=remember { "0.1.0" }
+    BackHandler(onBack=onBack)
+    Column(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-settings")){
+        LibraryHeader("Settings",c,onBack)
+        Box(Modifier.weight(1f)){
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=13.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                SettingsGroup("GENERAL",c){
+                    SettingsItem("Start Week On",if(state.startOnSunday)"Sunday" else "Monday",c,action={choose="week"})
+                    SettingsItem("Time Format",if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)",c,action={choose="time"})
+                    SettingsItem("Default Event Duration",lengthLabel(0,state.defaultDuration),c,action={choose="duration"})
+                    SettingsItem("Time Zone Lock","Device local ($localZone)",c,null)
+                    SettingsItem("Show Week Numbers","Unavailable",c,null,last=true)
+                }
+                SettingsGroup("APPEARANCE",c){
+                    SettingsItem("Theme",when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"},c,action={choose="theme"})
+                    SettingsItem("Event Typography Size","Device text size",c,null)
+                    SettingsItem("Month Grid Style","Minimal dots",c,null)
+                    SettingsItem("Color Palette","Cobalt & Soft Tones",c,null,last=true)
+                }
+                SettingsGroup("DEFAULTS & NOTIFICATIONS",c){
+                    SettingsItem("Default Calendar",current?.name ?: "General",c,action={choose="calendar"})
+                    SettingsItem("Default Alert Time","Unavailable",c,null)
+                    SettingsItem("Second Alert","Unavailable",c,null)
+                    SettingsItem("Device Notifications","Not scheduled",c,null,last=true)
+                }
+                SettingsGroup("LOCAL DATA & PRIVACY",c){
+                    SettingsItem("Local Storage","On device ($capacity)",c,null)
+                    SettingsItem("Export All Data (.ics)","$eventCount events",c,onExportAll)
+                    SettingsItem("Backup & Restore","Not configured",c,null)
+                    SettingsItem("Clear Local Cache","Not needed",c,null,last=true)
+                }
+                SettingsGroup("ABOUT",c){
+                    SettingsItem("Grapsee Calendar","v$version",c,null)
+                    SettingsItem("Local-First Architecture","On device",c,null,last=true)
+                }
+                Spacer(Modifier.height(50.dp))
+            }
+            Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)){LibraryFab("New event",onQuickAdd)}
+        }
+        LibraryFooter("Quick add event...",c,onQuickAdd)
+    }
+    if(choose.isNotEmpty()) {
+        val options:List<Pair<String,()->Unit>> = when(choose) {
+            "week"->listOf("Sunday" to {onChange(state.copy(startOnSunday=true))},"Monday" to {onChange(state.copy(startOnSunday=false))})
+            "time"->listOf("12-hour (1:00 PM)" to {onChange(state.copy(clock24=false))},"24-hour (13:00)" to {onChange(state.copy(clock24=true))})
+            "duration"->listOf(15,30,45,60,90,120,180,240).map { d -> lengthLabel(0,d) to {onChange(state.copy(defaultDuration=d))} }
+            "theme"->listOf("System" to {onChange(state.copy(theme="system"))},"Light (Cream)" to {onChange(state.copy(theme="light"))},"Dark" to {onChange(state.copy(theme="dark"))})
+            "calendar"->state.calendars.map { b -> b.name to {onChange(state.copy(defaultCalendarId=b.id))} }
+            else->emptyList()
+        }
+        AlertDialog(onDismissRequest={choose=""},title={Text(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";else->"Default Calendar"})},
+            text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){options.forEach{(label,apply)->Text(label,Modifier.fillMaxWidth().clickable{apply();choose=""}.padding(vertical=12.dp))}}},
+            confirmButton={TextButton(onClick={choose=""}){Text("Cancel")}})
+    }
+}
+@Composable private fun SettingsGroup(title:String,c:LibraryColors,content:@Composable ColumnScope.()->Unit){
+    Column{
+        LibrarySection(title,c)
+        Column(Modifier.fillMaxWidth().shadow(1.dp,libraryShape).clip(libraryShape).background(c.card).border(.7.dp,c.outline,libraryShape),content=content)
+    }
+}
+@Composable private fun SettingsItem(label:String,value:String,c:LibraryColors,action:(()->Unit)?=null,last:Boolean=false){
+    Row(Modifier.fillMaxWidth().then(if(action!=null)Modifier.clickable(onClick=action) else Modifier)
+        .heightIn(min=28.dp).padding(horizontal=11.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f),fontSize=12.sp,lineHeight=15.sp,color=c.ink)
+        Text(value,fontSize=11.5.sp,color=c.secondary,lineHeight=15.sp)
+        if(action!=null){Spacer(Modifier.width(7.dp));LibraryGlyph("next",c.secondary,Modifier.size(12.dp))}
+    }
+    if(!last)HorizontalDivider(Modifier.padding(start=11.dp),thickness=.55.dp,color=c.outline)
+}
