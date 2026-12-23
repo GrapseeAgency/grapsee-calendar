@@ -260,11 +260,11 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
     if(option in listOf("first","second","snooze")){
         TactileModal(onDismissRequest={option=""}){
             TactileHeader(when(option){"first"->"First Alert";"second"->"Second Alert";else->"Snooze Duration"})
-            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 if(option=="snooze")listOf(1,5,10,15,30,60).forEach{v->
-                    TactileOption("${v} minutes",glyph=TactileGlyph.Clock,cue=TactileCue.Check,selected=draft.snoozeMinutes==v,onClick={draft=draft.copy(snoozeMinutes=v);option=""})
+                    TactileOption("${v} minutes",glyph=durationTactileGlyph(v),cue=TactileCue.Check,selected=draft.snoozeMinutes==v,onClick={draft=draft.copy(snoozeMinutes=v);option=""})
                 } else leadOptions.forEach{v->
-                    TactileOption(leadLabel(v),glyph=TactileGlyph.Clock,cue=TactileCue.Check,
+                    TactileOption(leadLabel(v),glyph=durationTactileGlyph(v),cue=TactileCue.Check,
                         selected=(if(option=="first")draft.firstLead else draft.secondLead)==v,onClick={
                             draft=if(option=="first")draft.copy(firstLead=v) else draft.copy(secondLead=v);option=""
                         })
@@ -276,9 +276,9 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
     if(option=="travel"){
         TactileModal(onDismissRequest={option=""}){
             TactileHeader("Manual travel buffer","Choose how early to leave for timed events. No location access or live traffic.")
-            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 listOf(5,10,15,20,30,45,60,90,120).forEach{lead->
-                    TactileOption("$lead minutes before",glyph=TactileGlyph.Clock,cue=TactileCue.Check,selected=draft.travelLead==lead,
+                    TactileOption("$lead minutes before",glyph=durationTactileGlyph(lead),cue=TactileCue.Check,selected=draft.travelLead==lead,
                         modifier=Modifier.testTag("alerts-travel-lead-$lead"),onClick={draft=draft.copy(travelLead=lead);option=""})
                 }
             }
@@ -288,12 +288,12 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
     if(option=="quiet"){
         TactileModal(onDismissRequest={option=""}){
             TactileHeader("Quiet Hours","Notifications are skipped during these hours, including snoozes.")
-            TactileOption("Set hours",glyph=TactileGlyph.Clock,onClick={option="";timePicker(draft.quietStart?:1320,"Quiet hours start"){start->
+            TactileOption("Set hours",glyph=TactileGlyph.TimeFormat,onClick={option="";timePicker(draft.quietStart?:1320,"Quiet hours start"){start->
                 timePicker(draft.quietEnd?:420,"Quiet hours end"){end->
                     if(start==end)status="Choose different start and end times." else draft=draft.copy(quietStart=start,quietEnd=end)
                 }
             }})
-            TactileOption("Turn off",glyph=TactileGlyph.Clock,cue=TactileCue.None,onClick={draft=draft.copy(quietStart=null,quietEnd=null);option=""})
+            TactileOption("Turn off",glyph=TactileGlyph.Cross,cue=TactileCue.None,onClick={draft=draft.copy(quietStart=null,quietEnd=null);option=""})
             TactileFooter(dismiss={TactileAction("Cancel",{option=""})})
         }
     }

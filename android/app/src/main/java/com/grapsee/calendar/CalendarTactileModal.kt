@@ -1,7 +1,6 @@
 package com.grapsee.calendar
 
 import android.view.WindowManager
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,13 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -65,19 +59,41 @@ import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
 
-internal val TactileCream = Color(0xfffaf8f4)
-internal val TactileIvory = Color(0xfffffdf9)
-internal val TactileBorder = Color(0xffe4dacf)
-internal val TactileInk = Color(0xff201e25)
-internal val TactileMuted = Color(0xff595563)
-internal val TactileCobalt = Color(0xff1d5bd6)
-private val TactileScrim = Color(0x66201c18)
-private val TactileDanger = Color(0xffa02835)
+private data class TactilePalette(
+    val dark:Boolean,val surface:Color,val row:Color,val field:Color,val line:Color,val ink:Color,val muted:Color,
+    val quiet:Color,val selected:Color,val selectedLine:Color,val accent:Color,val primary:Color,val onPrimary:Color,
+    val error:Color,val dangerFill:Color,val scrim:Color,val cobaltWell:Color,val cobaltInk:Color,
+    val slateWell:Color,val slateInk:Color,val violetWell:Color,val violetInk:Color,val shadow:Color,
+)
+private val LightTactile=TactilePalette(
+    false,Color(0xfffffdf9),Color(0xfffaf8f4),Color(0xfff4efe7),Color(0xffe1d7ca),Color(0xff25211d),
+    Color(0xff595149),Color(0xff72675d),Color(0xffedf2fd),Color(0xff8da7e0),Color(0xff1d54c1),
+    Color(0xff1d5bd6),Color.White,Color(0xff992d39),Color(0xff982d38),Color(0x66201c18),
+    Color(0xffeaf0ff),Color(0xff1c53b6),Color(0xffeceef2),Color(0xff46536a),
+    Color(0xfff0e7f8),Color(0xff62408a),Color(0x4f493728),
+)
+private val DarkTactile=TactilePalette(
+    true,Color(0xff28231f),Color(0xff322c27),Color(0xff211d1a),Color(0xff594b40),Color(0xfff5eee5),
+    Color(0xffccc0b1),Color(0xffa99b8b),Color(0xff2e3a53),Color(0xff768dbc),Color(0xffadc7ff),
+    Color(0xff285cc2),Color.White,Color(0xffffb5bb),Color(0xff982d38),Color(0x6b1b1510),
+    Color(0xff2a3b5c),Color(0xffb6ceff),Color(0xff37383d),Color(0xffd5d9e5),
+    Color(0xff44344d),Color(0xffe0c7fa),Color(0x8c100d0b),
+)
+private val LocalTactilePalette=staticCompositionLocalOf { LightTactile }
+internal val TactileCream:Color @Composable get()=LocalTactilePalette.current.row
+internal val TactileIvory:Color @Composable get()=LocalTactilePalette.current.surface
+internal val TactileField:Color @Composable get()=LocalTactilePalette.current.field
+internal val TactileBorder:Color @Composable get()=LocalTactilePalette.current.line
+internal val TactileInk:Color @Composable get()=LocalTactilePalette.current.ink
+internal val TactileMuted:Color @Composable get()=LocalTactilePalette.current.muted
+internal val TactileQuiet:Color @Composable get()=LocalTactilePalette.current.quiet
+internal val TactileTint:Color @Composable get()=LocalTactilePalette.current.selected
+internal val TactileCobalt:Color @Composable get()=LocalTactilePalette.current.accent
+internal val TactilePrimary:Color @Composable get()=LocalTactilePalette.current.primary
+internal val TactileOnPrimary:Color @Composable get()=LocalTactilePalette.current.onPrimary
+internal val TactileError:Color @Composable get()=LocalTactilePalette.current.error
 internal val TactileCorners = RoundedCornerShape(21.dp)
 private val TactileRowCorners = RoundedCornerShape(13.dp)
-
-internal enum class TactileGlyph { Arrow, Add, Calendar, Layers, Clock, Search, Edit, Trash, Lock, Check, Info }
-internal enum class TactileCue { Arrow, Add, Check, None }
 
 private class TactileStack { val active = mutableStateListOf<Any>() }
 private val LocalTactileStack = staticCompositionLocalOf<TactileStack?> { null }
@@ -86,7 +102,8 @@ private val LocalTactileStack = staticCompositionLocalOf<TactileStack?> { null }
 @Composable
 internal fun CalendarTactileHost(content: @Composable () -> Unit) {
     val stack = remember { TactileStack() }
-    CompositionLocalProvider(LocalTactileStack provides stack,content=content)
+    val palette = if (calendarDarkTheme()) DarkTactile else LightTactile
+    CompositionLocalProvider(LocalTactileStack provides stack,LocalTactilePalette provides palette,content=content)
 }
 
 /** Native dialog window supplies focus isolation and Back; all visible chrome belongs to Calendar. */
@@ -114,15 +131,21 @@ internal fun TactileLayer(
                 setBackgroundDrawableResource(android.R.color.transparent)
             }
         }
-        MaterialTheme(colorScheme = lightColorScheme(
-            primary = TactileCobalt, onPrimary = Color.White, background = TactileCream,
-            surface = TactileIvory, onBackground = TactileInk, onSurface = TactileInk,
-            onSurfaceVariant = TactileMuted, outline = TactileBorder, error = TactileDanger,
-        )) {
+        val p = LocalTactilePalette.current
+        val theme = if(p.dark) darkColorScheme(
+            primary=p.accent,onPrimary=Color(0xff13223c),primaryContainer=p.selected,onPrimaryContainer=p.ink,
+            background=p.surface,onBackground=p.ink,surface=p.surface,onSurface=p.ink,
+            surfaceVariant=p.field,onSurfaceVariant=p.muted,outline=p.quiet,outlineVariant=p.line,error=p.error,
+        ) else lightColorScheme(
+            primary=p.accent,onPrimary=p.onPrimary,primaryContainer=p.selected,onPrimaryContainer=p.ink,
+            background=p.surface,onBackground=p.ink,surface=p.surface,onSurface=p.ink,
+            surfaceVariant=p.field,onSurfaceVariant=p.muted,outline=p.quiet,outlineVariant=p.line,error=p.error,
+        )
+        MaterialTheme(colorScheme=theme) {
             Box(Modifier.fillMaxSize()) {
                 val hits = remember { MutableInteractionSource() }
                 val top = stack?.active?.lastOrNull().let { it == null || it === entry }
-                Box(Modifier.matchParentSize().background(if (top) TactileScrim else Color.Transparent)
+                Box(Modifier.matchParentSize().background(if (top) p.scrim else Color.Transparent)
                     .clickable(interactionSource=hits,indication=null,onClick=onDismissRequest)
                     .clearAndSetSemantics { })
                 BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
@@ -140,10 +163,13 @@ internal fun TactileLayer(
 }
 
 /** Consume hits on the sheet itself without blocking taps or scrolling on its children. */
-internal fun Modifier.tactileCard(shape: RoundedCornerShape = TactileCorners): Modifier = this
-    .shadow(15.dp,shape,ambientColor=Color(0x503b3022),spotColor=Color(0x65463726))
-    .clip(shape).background(TactileIvory).border(.75.dp,TactileBorder,shape)
-    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+@Composable
+internal fun Modifier.tactileCard(shape: RoundedCornerShape = TactileCorners): Modifier {
+    val p=LocalTactilePalette.current
+    return shadow(15.dp,shape,ambientColor=p.shadow,spotColor=p.shadow)
+        .clip(shape).background(p.surface).border(.85.dp,p.line,shape)
+        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+}
 
 @Composable
 internal fun TactileModal(
@@ -172,7 +198,7 @@ internal fun TactileAlert(
     TactileModal(onDismissRequest,modifier) {
         if (title != null) Box(Modifier.semantics { heading() }) {
             ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(
-                color=TactileInk,fontSize=20.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold),
+                color=TactileInk,fontSize=20.sp,lineHeight=24.sp,letterSpacing=(-.2).sp,fontWeight=FontWeight.SemiBold),
                 content=title)
         }
         if (text != null) Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -191,11 +217,11 @@ internal fun TactileHeader(title: String, subtitle: String? = null, status: Stri
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Text(title,Modifier.align(Alignment.CenterVertically).semantics{heading()},color=TactileInk,
-                fontSize=20.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold)
+                fontSize=20.sp,lineHeight=24.sp,letterSpacing=(-.2).sp,fontWeight=FontWeight.SemiBold)
             if (status != null) Row(Modifier.align(Alignment.CenterVertically).clip(RoundedCornerShape(9.dp))
-                .background(Color(0xfff2ede3)).padding(horizontal=7.dp,vertical=3.dp),
+                .background(TactileField).border(.65.dp,TactileBorder,RoundedCornerShape(9.dp)).padding(horizontal=7.dp,vertical=3.dp),
                 verticalAlignment=Alignment.CenterVertically) {
-                TactileIcon(TactileGlyph.Lock,TactileMuted,12.dp)
+                TactileIcon(TactileGlyph.Shield,TactileMuted,12.dp)
                 Spacer(Modifier.width(3.dp))
                 Text(status,color=TactileMuted,fontSize=11.sp,lineHeight=14.sp)
             }
@@ -225,88 +251,56 @@ internal fun TactileFooter(dismiss: (@Composable () -> Unit)? = null,confirm: (@
 @Composable
 internal fun TactileAction(label: String,onClick: () -> Unit,primary: Boolean = false,
     enabled: Boolean = true,dangerous: Boolean = false,accessibilityLabel: String? = null) {
+    val p=LocalTactilePalette.current
     val shape=RoundedCornerShape(10.dp)
     val fill=if(primary) {
-        if(!enabled) Color(0xffded9d4) else if(dangerous) TactileDanger else TactileCobalt
+        if(!enabled) p.field else if(dangerous) p.dangerFill else p.primary
     } else Color.Transparent
-    val ink=if(!enabled) Color(0xff68636c) else if(primary) Color.White else if(dangerous) TactileDanger else TactileInk
+    val ink=if(!enabled) p.quiet else if(primary) p.onPrimary else if(dangerous) p.error else p.ink
     Box(Modifier.heightIn(min=44.dp).clip(shape).background(fill)
         .clickable(enabled=enabled,role=Role.Button,onClick=onClick)
         .semantics { if(accessibilityLabel!=null)contentDescription=accessibilityLabel }.padding(horizontal=13.dp,vertical=8.dp),
         contentAlignment=Alignment.Center) {
-        Text(label,color=ink,fontSize=14.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
+        Text(label,color=ink,fontSize=14.sp,lineHeight=18.sp,letterSpacing=0.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
     }
 }
 
 @Composable
-internal fun TactileOption(title: String,subtitle: String? = null,glyph: TactileGlyph = TactileGlyph.Arrow,
+internal fun TactileOption(title: String,subtitle: String? = null,glyph: TactileGlyph = TactileGlyph.Info,
     cue: TactileCue = TactileCue.Arrow,selected: Boolean = false,enabled: Boolean = true,
     modifier: Modifier = Modifier,onClick: () -> Unit) {
-    val violet=glyph==TactileGlyph.Layers || glyph==TactileGlyph.Edit
-    val slate=glyph in listOf(TactileGlyph.Lock,TactileGlyph.Clock,TactileGlyph.Info,TactileGlyph.Search)
-    val badge=if(violet) Color(0xfff0e6f8) else if(slate) Color(0xffe9ecf0) else Color(0xffeaf0ff)
-    val accent=if(violet) Color(0xff674294) else if(slate) Color(0xff4c566b) else TactileCobalt
-    val shape=RoundedCornerShape(9.dp)
-    Row(modifier.fillMaxWidth().heightIn(min=if(subtitle==null)52.dp else 62.dp)
-        .shadow(1.5.dp,TactileRowCorners).clip(TactileRowCorners)
-        .background(if(selected)Color(0xffedf2ff)else TactileCream)
-        .border(.75.dp,if(selected)Color(0xffadc0ed)else TactileBorder,TactileRowCorners)
-        .clickable(enabled=enabled,role=Role.Button,onClick=onClick).semantics { if(selected) this.selected=true }
-        .padding(horizontal=11.dp,vertical=8.dp),
+    val p=LocalTactilePalette.current
+    val violet=glyph in setOf(TactileGlyph.Layers,TactileGlyph.FocusSet,TactileGlyph.Edit,TactileGlyph.Theme,
+        TactileGlyph.Repeat,TactileGlyph.Json,TactileGlyph.Target)
+    val slate=glyph in setOf(TactileGlyph.Lock,TactileGlyph.Clock,TactileGlyph.Info,TactileGlyph.Search,
+        TactileGlyph.Globe,TactileGlyph.TimeFormat,TactileGlyph.DayStart,TactileGlyph.Offline)
+    val badge=when {violet->p.violetWell;slate->p.slateWell;else->p.cobaltWell}
+    val accent=when {violet->p.violetInk;slate->p.slateInk;else->p.cobaltInk}
+    val shape=RoundedCornerShape(10.dp)
+    val choice=cue==TactileCue.Check
+    Row(modifier.fillMaxWidth().heightIn(min=if(subtitle==null)50.dp else 54.dp)
+        .shadow(if(p.dark)1.dp else 1.4.dp,TactileRowCorners).clip(TactileRowCorners)
+        .background(if(selected)p.selected else p.row)
+        .border(if(selected)1.dp else .72.dp,if(selected)p.selectedLine else p.line,TactileRowCorners)
+        .clickable(enabled=enabled,role=if(choice)Role.RadioButton else Role.Button,onClick=onClick)
+        .semantics { if(choice) this.selected=selected }
+        .padding(horizontal=10.dp,vertical=7.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(34.dp).clip(shape).background(badge)
-            .border(.65.dp,accent.copy(alpha=.18f),shape),contentAlignment=Alignment.Center) {
-            TactileIcon(glyph,if(enabled)accent else TactileMuted,17.dp)
+        Box(Modifier.size(34.dp).clip(shape).background(if(enabled)badge else p.field)
+            .border(.66.dp,if(enabled)accent.copy(alpha=.25f)else p.line,shape),contentAlignment=Alignment.Center) {
+            TactileIcon(glyph,if(enabled)accent else p.quiet,19.dp)
         }
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-            Text(title,color=TactileInk,fontSize=14.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold)
-            if(subtitle!=null) Text(subtitle,color=TactileMuted,fontSize=12.sp,lineHeight=16.sp)
+            Text(title,color=if(enabled)p.ink else p.quiet,fontSize=14.sp,lineHeight=18.sp,letterSpacing=0.sp,fontWeight=FontWeight.SemiBold)
+            if(subtitle!=null) Text(subtitle,color=if(enabled)p.muted else p.quiet,fontSize=12.sp,lineHeight=16.sp,letterSpacing=0.sp)
         }
-        val end=when(cue) {TactileCue.Arrow->TactileGlyph.Arrow;TactileCue.Add->TactileGlyph.Add
-            TactileCue.Check->TactileGlyph.Check;TactileCue.None->null}
-        if(end!=null)TactileIcon(end,if(selected)accent else TactileMuted,14.dp)
-    }
-}
-
-@Composable
-private fun TactileIcon(glyph:TactileGlyph,color:Color,measure:Dp) {
-    Canvas(Modifier.size(measure)) {
-        val d = size.minDimension
-        fun p(x:Float,y:Float)=Offset(x*d,y*d)
-        fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(color,p(x,y),p(a,b),1.5.dp.toPx(),StrokeCap.Round)
-        fun outline(points:List<Pair<Float,Float>>,closed:Boolean=false){
-            val path=Path().apply{
-                moveTo(points.first().first*d,points.first().second*d)
-                points.drop(1).forEach{lineTo(it.first*d,it.second*d)}
-                if(closed)close()
-            }
-            drawPath(path,color,style=Stroke(1.3.dp.toPx(),cap=StrokeCap.Round))
-        }
-        fun square(x:Float,y:Float,w:Float,h:Float) = drawRoundRect(color,p(x,y),Size(w*d,h*d),
-            CornerRadius(2.dp.toPx()),style=Stroke(1.35.dp.toPx()))
-        when(glyph) {
-            TactileGlyph.Arrow->{line(.36f,.19f,.67f,.50f);line(.67f,.50f,.36f,.81f)}
-            TactileGlyph.Add->{line(.5f,.10f,.5f,.90f);line(.10f,.5f,.90f,.5f)}
-            TactileGlyph.Check->{line(.12f,.51f,.42f,.79f);line(.42f,.79f,.88f,.22f)}
-            TactileGlyph.Calendar->{
-                square(.09f,.21f,.79f,.68f);line(.09f,.40f,.88f,.40f);line(.29f,.14f,.29f,.31f);line(.69f,.14f,.69f,.31f)
-                drawCircle(color,.04f*d,p(.34f,.57f));drawCircle(color,.04f*d,p(.62f,.57f))
-            }
-            TactileGlyph.Layers->{outline(listOf(.07f to .33f,.50f to .12f,.93f to .33f,.50f to .54f),true)
-                outline(listOf(.09f to .53f,.50f to .74f,.93f to .53f));outline(listOf(.09f to .71f,.50f to .92f,.93f to .71f))}
-            TactileGlyph.Clock->{drawCircle(color,.39f*d,p(.50f,.50f),style=Stroke(1.4.dp.toPx()))
-                line(.5f,.26f,.5f,.50f);line(.5f,.50f,.70f,.61f)}
-            TactileGlyph.Search->{drawCircle(color,.29f*d,p(.42f,.42f),style=Stroke(1.4.dp.toPx()))
-                line(.63f,.63f,.86f,.86f)}
-            TactileGlyph.Edit->{outline(listOf(.15f to .68f,.70f to .13f,.89f to .32f,.33f to .86f,.12f to .89f),true)
-                line(.58f,.25f,.77f,.44f)}
-            TactileGlyph.Trash->{square(.25f,.33f,.50f,.55f);line(.16f,.27f,.84f,.27f);line(.40f,.16f,.60f,.16f);
-                line(.40f,.45f,.40f,.75f);line(.60f,.45f,.60f,.75f)}
-            TactileGlyph.Lock->{square(.23f,.44f,.54f,.43f)
-                drawArc(color,180f,180f,false,p(.34f,.15f),Size(.32f*d,.51f*d),style=Stroke(1.4.dp.toPx()))
-                line(.50f,.62f,.50f,.71f)}
-            TactileGlyph.Info->{drawCircle(color,.41f*d,p(.50f,.50f),style=Stroke(1.35.dp.toPx()))
-                drawCircle(color,.037f*d,p(.50f,.31f));line(.50f,.43f,.50f,.71f)}
+        when(cue) {
+            TactileCue.Arrow -> TactileIcon(TactileGlyph.Arrow,if(enabled)p.muted else p.quiet,14.dp)
+            TactileCue.Add -> TactileIcon(TactileGlyph.Add,if(enabled)p.accent else p.quiet,15.dp)
+            TactileCue.Check -> if(selected) Box(Modifier.size(18.dp).testTag("tactile-selected-cue")) {
+                TactileIcon(TactileGlyph.SelectionSeal,p.accent,18.dp)
+            } else Spacer(Modifier.width(18.dp))
+            TactileCue.None -> Unit
         }
     }
 }
@@ -352,10 +346,10 @@ internal fun TactileDatePicker(initial:LocalDate,first:LocalDate,last:LocalDate,
                 TactileAction("Show entered date",onClick={choose(selectedDate)})
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                TactileAction("‹",onClick={go(-1)},enabled=month>YearMonth.from(first),accessibilityLabel="Previous month")
+                TactileIconAction("Previous month",TactileGlyph.ArrowLeft,month>YearMonth.from(first)){go(-1)}
                 Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.getDefault())),
                     Modifier.weight(1f),color=TactileInk,fontSize=14.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
-                TactileAction("›",onClick={go(1)},enabled=month<YearMonth.from(last),accessibilityLabel="Next month")
+                TactileIconAction("Next month",TactileGlyph.ArrowRight,month<YearMonth.from(last)){go(1)}
             }
             Row(Modifier.fillMaxWidth()) {
                 for (dow in weekdays) Text(dow.getDisplayName(TextStyle.NARROW,Locale.getDefault()),
@@ -372,18 +366,18 @@ internal fun TactileDatePicker(initial:LocalDate,first:LocalDate,last:LocalDate,
                         val selected=date==selectedDate
                         val allowed=date in first..last
                         Box(Modifier.weight(1f).heightIn(min=39.dp).clip(RoundedCornerShape(8.dp))
-                            .background(if(selected)TactileCobalt else Color.Transparent)
+                            .background(if(selected)TactilePrimary else Color.Transparent)
                             .clickable(enabled=allowed,role=Role.Button){choose(date)}
                             .semantics { this.selected=selected
                                 contentDescription=date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)) },
                             contentAlignment=Alignment.Center) {
-                            Text(n.toString(),color=if(selected)Color.White else if(allowed)TactileInk else TactileMuted.copy(alpha=.6f),
+                            Text(n.toString(),color=if(selected)TactileOnPrimary else if(allowed)TactileInk else TactileQuiet,
                                 fontSize=12.sp,lineHeight=15.sp)
                         }
                     }
                 }
             }
-            if(selectedDate==null) Text("Enter a date inside the allowed range.",color=TactileDanger,fontSize=12.sp)
+            if(selectedDate==null) Text("Enter a date inside the allowed range.",color=TactileError,fontSize=12.sp)
         }
         TactileFooter(dismiss={TactileAction("Cancel",onDismissRequest)},
             confirm={TactileAction("Choose date",{ selectedDate?.let(onConfirm) },primary=true,enabled=selectedDate!=null)})
@@ -417,6 +411,14 @@ internal fun TactileTimePicker(initial:Int,clock24:Boolean,onDismissRequest:()->
                 if(h!=null&&m!=null) onConfirm((if(clock24)h else (h%12)+(if(pm)12 else 0))*60+m)
             },primary=true,enabled=h!=null&&m!=null)
         })
+    }
+}
+
+@Composable
+private fun TactileIconAction(label:String,glyph:TactileGlyph,enabled:Boolean,onClick:()->Unit) {
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled=enabled,role=Role.Button,onClick=onClick)
+        .semantics { contentDescription=label },contentAlignment=Alignment.Center) {
+        TactileIcon(glyph,if(enabled)TactileCobalt else TactileQuiet,17.dp)
     }
 }
 

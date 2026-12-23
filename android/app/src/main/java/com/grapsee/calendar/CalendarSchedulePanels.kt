@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.*
@@ -43,10 +44,15 @@ import kotlinx.coroutines.delay
 
 private data class ScheduleInk(
     val surface: Color, val card: Color, val ink: Color, val muted: Color,
-    val line: Color, val chip: Color, val blue: Color, val blueSoft: Color
+    val line: Color, val chip: Color, val blue: Color, val blueSoft: Color,
+    val primary: Color, val onPrimary: Color, val quiet: Color, val thumb: Color,
 )
-private fun scheduleInk() = ScheduleInk(TactileIvory, TactileCream, TactileInk,
-    TactileMuted, TactileBorder, Color(0xFFEFEAE1), TactileCobalt, Color(0xFFE4EAF9))
+@Composable
+private fun scheduleInk() = ScheduleInk(
+    TactileIvory, TactileCream, TactileInk, TactileMuted, TactileBorder, TactileField, TactileCobalt,
+    TactileTint, TactilePrimary, TactileOnPrimary, TactileQuiet,
+    if (calendarDarkTheme()) TactileMuted else TactileIvory,
+)
 
 private val scheduleRadius = RoundedCornerShape(10.dp)
 private val scheduleLocale get() = Locale.getDefault()
@@ -62,41 +68,30 @@ private fun displayWeekday(n: Int, short: Boolean = false) =
     fontSize = size.sp, lineHeight = (size + 4).sp,
     fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
 
-@Composable private fun ScheduleIcon(kind: String, color: Color, modifier: Modifier = Modifier.size(16.dp)) {
-    Canvas(modifier) {
-        val s = size.minDimension
-        val ox = (size.width - s) / 2
-        val oy = (size.height - s) / 2
-        fun pos(x: Float, y: Float) = Offset(ox + x * s, oy + y * s)
-        fun line(x: Float, y: Float, x2: Float, y2: Float) =
-            drawLine(color, pos(x,y),pos(x2,y2), strokeWidth = s*.075f, cap=StrokeCap.Round)
-        when(kind) {
-            "search" -> {
-                drawCircle(color, s*.29f, pos(.4f,.4f), style=Stroke(s*.075f))
-                line(.63f,.63f,.89f,.89f)
-            }
-            "check" -> { line(.17f,.52f,.39f,.74f);line(.39f,.74f,.83f,.22f) }
-            "close" -> { line(.28f,.28f,.72f,.72f);line(.28f,.72f,.72f,.28f) }
-            "chevron" -> { line(.34f,.17f,.65f,.5f);line(.65f,.5f,.34f,.83f) }
-            "step" -> {
-                line(.28f,.37f,.50f,.15f);line(.50f,.15f,.72f,.37f)
-                line(.28f,.63f,.50f,.85f);line(.50f,.85f,.72f,.63f)
-            }
-            "calendar" -> {
-                line(.12f,.20f,.88f,.20f);line(.12f,.20f,.12f,.88f)
-                line(.88f,.20f,.88f,.88f);line(.12f,.88f,.88f,.88f)
-                line(.12f,.40f,.88f,.40f);line(.3f,.12f,.3f,.30f);line(.7f,.12f,.7f,.30f)
-                for(x in listOf(.32f,.50f,.68f)) for(y in listOf(.57f,.72f)) drawCircle(color,s*.04f,pos(x,y))
-            }
+@Composable private fun ScheduleIcon(kind: String, color: Color, measure: Dp = 16.dp) {
+    when(kind) {
+        "search" -> TactileIcon(TactileGlyph.Search,color,measure)
+        "check" -> TactileIcon(TactileGlyph.Check,color,measure)
+        "close" -> TactileIcon(TactileGlyph.Cross,color,measure)
+        "chevron" -> TactileIcon(TactileGlyph.ArrowRight,color,measure)
+        "calendar" -> TactileIcon(TactileGlyph.Calendar,color,measure)
+        // Two authored stepper chevrons; unlike a single arrow both directions are needed.
+        "step" -> Canvas(Modifier.size(measure)) {
+            val s=size.minDimension
+            fun p(x:Float,y:Float)=Offset(x*s,y*s)
+            fun line(a:Float,b:Float,c:Float,d:Float)=drawLine(color,p(a,b),p(c,d),
+                strokeWidth=s*.075f,cap=StrokeCap.Round)
+            line(.28f,.37f,.50f,.15f);line(.50f,.15f,.72f,.37f)
+            line(.28f,.63f,.50f,.85f);line(.50f,.85f,.72f,.63f)
         }
     }
 }
 @Composable private fun ScheduleDivider(colors: ScheduleInk, inset: Int = 0) {
     Box(Modifier.fillMaxWidth().padding(start = inset.dp).height(.6.dp).background(colors.line))
 }
-@Composable private fun ScheduleCard(colors: ScheduleInk, content: @Composable ColumnScope.() -> Unit) {
+@Composable private fun ScheduleCard(colors: ScheduleInk, fill: Color = colors.card, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().shadow(1.dp,scheduleRadius).clip(scheduleRadius)
-        .background(colors.card).border(.7.dp, colors.line, scheduleRadius), content=content)
+        .background(fill).border(.7.dp, colors.line, scheduleRadius), content=content)
 }
 
 @Composable private fun ScheduleSheet(
@@ -184,15 +179,15 @@ private fun zoneOffset(z: ZonedDateTime): String {
     ScheduleSheet("Select Time Zone","calendar-time-zone",.67f,colors,onClose,{onDone(if(locked) chosen else null)}) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=14.dp)
             .padding(top=7.dp,bottom=16.dp)) {
-            ScheduleCard(colors) {
+            ScheduleCard(colors,fill=colors.chip) {
                 Column(Modifier.padding(horizontal=10.dp,vertical=7.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        ScheduleIcon("search",colors.muted,Modifier.size(13.dp))
+                        ScheduleIcon("search",colors.muted,13.dp)
                         Spacer(Modifier.width(7.dp))
                         ScheduleText("Search city or time zone...",colors,12,muted=true)
                     }
                     Row(Modifier.heightIn(min=24.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        ScheduleIcon("search",colors.muted,Modifier.size(13.dp));Spacer(Modifier.width(7.dp))
+                        ScheduleIcon("search",colors.muted,13.dp);Spacer(Modifier.width(7.dp))
                         BasicTextField(search,{search=it},Modifier.weight(1f).testTag("time-zone-search")
                             .semantics { contentDescription="Search city or time zone" },singleLine=true,
                             textStyle=TextStyle(color=colors.ink,fontSize=13.sp,lineHeight=17.sp),
@@ -200,8 +195,8 @@ private fun zoneOffset(z: ZonedDateTime): String {
                         if(search.isNotBlank()) Box(Modifier.size(26.dp).clickable(role=Role.Button){search=""}.semantics {
                             contentDescription="Clear search"
                         },contentAlignment=Alignment.Center) {
-                            Box(Modifier.size(14.dp).background(colors.line,CircleShape),contentAlignment=Alignment.Center){
-                                ScheduleIcon("close",colors.surface,Modifier.size(11.dp))
+                            Box(Modifier.size(14.dp).background(colors.quiet,CircleShape),contentAlignment=Alignment.Center){
+                                ScheduleIcon("close",colors.ink,11.dp)
                             }
                         }
                     }
@@ -218,9 +213,9 @@ private fun zoneOffset(z: ZonedDateTime): String {
                         ScheduleText("Event time stays fixed regardless of device location",colors,11,muted=true)
                     }
                     Spacer(Modifier.width(8.dp))
-                    Box(Modifier.width(42.dp).height(26.dp).background(if(locked)colors.blue else colors.line,CircleShape)) {
+                    Box(Modifier.width(42.dp).height(26.dp).background(if(locked)colors.primary else colors.quiet,CircleShape)) {
                         Box(Modifier.align(if(locked)Alignment.CenterEnd else Alignment.CenterStart).padding(2.dp)
-                            .size(22.dp).shadow(1.dp,CircleShape).background(Color.White,CircleShape))
+                            .size(22.dp).shadow(1.dp,CircleShape).background(if(locked)colors.onPrimary else colors.thumb,CircleShape))
                     }
                 }
             }
@@ -240,8 +235,8 @@ private fun zoneOffset(z: ZonedDateTime): String {
                         }.semantics { selected=chosen==c.id }.testTag("time-zone-${c.id}").padding(horizontal=10.dp,vertical=6.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             if(chosen==c.id) {
-                                Box(Modifier.size(14.dp).background(colors.blue,CircleShape),contentAlignment=Alignment.Center) {
-                                    ScheduleIcon("check",Color.White,Modifier.size(12.dp))
+                                Box(Modifier.size(14.dp).background(colors.primary,CircleShape),contentAlignment=Alignment.Center) {
+                                    ScheduleIcon("check",colors.onPrimary,12.dp)
                                 }; Spacer(Modifier.width(9.dp))
                             }
                             Column(Modifier.weight(1f)) {
@@ -281,14 +276,14 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
         .clickable(role=Role.Button){open=true}.padding(horizontal=8.dp,vertical=6.dp),
         verticalAlignment=Alignment.CenterVertically) {
         ScheduleText(label,colors,12)
-        Spacer(Modifier.width(7.dp)); ScheduleIcon("step",colors.muted,Modifier.size(11.dp))
+        Spacer(Modifier.width(7.dp)); ScheduleIcon("step",colors.muted,11.dp)
     }
     if(open) TactileModal(onDismissRequest={open=false}) {
         TactileHeader(title)
         options.forEachIndexed { index,option ->
             val chosen=selectedIndex==index
             TactileOption(title=option,glyph=if(title=="Repeat unit")TactileGlyph.Clock else TactileGlyph.Calendar,
-                cue=if(chosen)TactileCue.Check else TactileCue.None,selected=chosen,
+                cue=TactileCue.Check,selected=chosen,
                 onClick={open=false;selectedOption(index)})
             if(index<options.lastIndex)Spacer(Modifier.height(8.dp))
         }
@@ -357,7 +352,7 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                         .testTag("repeat-preset-${key.lowercase()}").semantics { selected=choice==key }
                         .padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.width(24.dp),contentAlignment=Alignment.CenterStart) {
-                            if(choice==key)ScheduleIcon("check",colors.blue,Modifier.size(15.dp))
+                            if(choice==key)ScheduleIcon("check",colors.blue,15.dp)
                         }
                         ScheduleText(title,colors,12,bold=true,modifier=Modifier.weight(1f))
                         if(caption.isNotBlank()) ScheduleText(caption,colors,12,muted=true,
@@ -378,7 +373,7 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                                 editingInterval=true; countText=interval.toString();countDialog=true
                             }.padding(horizontal=8.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                             ScheduleText(interval.toString(),colors);Spacer(Modifier.width(7.dp))
-                            ScheduleIcon("step",colors.muted,Modifier.size(11.dp))
+                            ScheduleIcon("step",colors.muted,11.dp)
                         }
                         Spacer(Modifier.width(7.dp))
                         RepeatPicker(repeatUnitWord(unit)+"(s)",RepeatUnit.entries.map {repeatUnitWord(it,2)},
@@ -390,15 +385,15 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                             listOf(7,1,2,3,4,5,6).forEach { number ->
                                 val set=number in weekdays
-                                Box(Modifier.size(29.dp).clip(CircleShape).background(if(set)colors.blue else colors.card)
-                                    .border(.7.dp,if(set)colors.blue else colors.line,CircleShape)
+                                Box(Modifier.size(29.dp).clip(CircleShape).background(if(set)colors.primary else colors.card)
+                                    .border(.7.dp,if(set)colors.primary else colors.line,CircleShape)
                                     .clickable(role=Role.Checkbox) {
                                         val next=(if(number in weekdays && number!=day.dayOfWeek.value)weekdays-number else weekdays+number)+day.dayOfWeek.value
                                         days=next.sorted().joinToString(",");unitName=RepeatUnit.WEEKS.name;custom()
                                     }.semantics {selected=set;contentDescription=displayWeekday(number)}
                                     .testTag("repeat-weekday-$number"),contentAlignment=Alignment.Center){
                                     Text(displayWeekday(number,true).take(1),fontSize=12.sp,
-                                        color=if(set)Color.White else colors.ink)
+                                        color=if(set)colors.onPrimary else colors.ink)
                                 }
                             }
                         }
@@ -482,7 +477,7 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                     BasicTextField(countText,{countText=it.filter(Char::isDigit).take(5)},singleLine=true,
                         textStyle=TextStyle(color=colors.ink,fontSize=16.sp,lineHeight=22.sp),
                         cursorBrush=SolidColor(colors.blue),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
-                        modifier=Modifier.fillMaxWidth().clip(scheduleRadius).background(colors.card)
+                        modifier=Modifier.fillMaxWidth().clip(scheduleRadius).background(colors.chip)
                             .border(.75.dp,colors.line,scheduleRadius).padding(12.dp)
                             .testTag("repeat-number-input").semantics {
                                 contentDescription=if(editingInterval)"Repeat interval" else "Number of occurrences"

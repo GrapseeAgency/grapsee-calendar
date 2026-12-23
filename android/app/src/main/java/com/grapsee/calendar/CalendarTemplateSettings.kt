@@ -60,6 +60,32 @@ private fun lengthLabel(start:Int?,end:Int?):String {
     val d=end-start
     return listOfNotNull(if(d/60>0) "${d/60}h" else null,if(d%60>0) "${d%60}m" else null).joinToString(" ")
 }
+internal fun durationTactileGlyph(minutes:Int?):TactileGlyph=when(minutes){
+    null->TactileGlyph.Cross
+    0->TactileGlyph.DayStart
+    15->TactileGlyph.Duration15
+    30->TactileGlyph.Duration30
+    45->TactileGlyph.Duration45
+    60->TactileGlyph.Duration60
+    90->TactileGlyph.Duration90
+    120->TactileGlyph.Duration120
+    180->TactileGlyph.Duration180
+    240->TactileGlyph.Duration240
+    1440->TactileGlyph.Day
+    else->TactileGlyph.Clock
+}
+private data class SettingsModalChoice(
+    val label:String,val glyph:TactileGlyph,val selected:Boolean,val choose:()->Unit,
+    val tag:String?=null,val subtitle:String?=null,
+)
+@Composable private fun templateTactileFieldColors()=OutlinedTextFieldDefaults.colors(
+    focusedTextColor=TactileInk,unfocusedTextColor=TactileInk,
+    focusedContainerColor=TactileField,unfocusedContainerColor=TactileField,
+    cursorColor=TactileCobalt,focusedBorderColor=TactileCobalt,unfocusedBorderColor=TactileBorder,
+    focusedLabelColor=TactileCobalt,unfocusedLabelColor=TactileMuted,
+    errorTextColor=TactileError,errorCursorColor=TactileError,errorBorderColor=TactileError,
+    errorLabelColor=TactileError,
+)
 @Composable private fun LibraryGlyph(kind:String, color:Color, modifier:Modifier=Modifier.size(18.dp)) {
     Canvas(modifier) {
         val x=size.width; val y=size.height; val w=1.4.dp.toPx()
@@ -236,18 +262,18 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
     var timeField by remember { mutableStateOf("") }
     TactileModal(onDismissRequest=onClose){
         TactileHeader(if(existing==null)"New Template" else "Edit Template","Reusable event details","Local-First")
-        Column(Modifier.fillMaxWidth().heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            OutlinedTextField(title,{title=it.take(160)},label={Text("Title")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+        Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(title,{title=it.take(160)},label={Text("Title")},modifier=Modifier.fillMaxWidth(),singleLine=true,colors=templateTactileFieldColors())
             TactileOption("Calendar",bucket?.name ?: existing?.category?.label ?: "Calendar",glyph=TactileGlyph.Calendar,onClick={drop=true})
-            Row(verticalAlignment=Alignment.CenterVertically){Text("All day",Modifier.weight(1f));Switch(allDay,{allDay=it})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("All day",Modifier.weight(1f),color=TactileInk);Switch(allDay,{allDay=it},colors=SwitchDefaults.colors(checkedThumbColor=TactileOnPrimary,checkedTrackColor=TactilePrimary,uncheckedThumbColor=TactileMuted,uncheckedTrackColor=TactileQuiet,uncheckedBorderColor=TactileBorder))}
             if(!allDay){
                 TactileOption("Start",clockLabel(start),glyph=TactileGlyph.Clock,onClick={timeField="start"})
                 TactileOption("End",clockLabel(end),glyph=TactileGlyph.Clock,onClick={timeField="end"})
             }
-            OutlinedTextField(location,{location=it.take(500)},label={Text("Location")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(url,{url=it.take(1000)},label={Text("URL")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(notes,{notes=it.take(4000)},label={Text("Notes")},modifier=Modifier.fillMaxWidth(),minLines=2)
-            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+            OutlinedTextField(location,{location=it.take(500)},label={Text("Location")},modifier=Modifier.fillMaxWidth(),colors=templateTactileFieldColors())
+            OutlinedTextField(url,{url=it.take(1000)},label={Text("URL")},modifier=Modifier.fillMaxWidth(),colors=templateTactileFieldColors())
+            OutlinedTextField(notes,{notes=it.take(4000)},label={Text("Notes")},modifier=Modifier.fillMaxWidth(),minLines=2,colors=templateTactileFieldColors())
+            if(error.isNotEmpty())Text(error,color=TactileError,fontSize=12.sp)
         }
         TactileFooter(dismiss={TactileAction("Cancel",onClose)},confirm={
             TactileAction("Save",{
@@ -259,7 +285,7 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
     }
     if(drop)TactileModal(onDismissRequest={drop=false}){
         TactileHeader("Choose calendar")
-        Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+        Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
             state.calendars.forEach{b->TactileOption(b.name,glyph=TactileGlyph.Calendar,cue=TactileCue.Check,selected=selected==b.id,onClick={selected=b.id;drop=false})}
         }
         TactileFooter(dismiss={TactileAction("Cancel",{drop=false})})
@@ -324,20 +350,42 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
         LibraryFooter("Quick add event...",c,onQuickAdd)
     }
     if(choose.isNotEmpty()) {
-        val options:List<Pair<String,()->Unit>> = when(choose) {
-            "week"->listOf("Sunday" to {onChange(state.copy(startOnSunday=true))},"Monday" to {onChange(state.copy(startOnSunday=false))})
-            "time"->listOf("12-hour (1:00 PM)" to {onChange(state.copy(clock24=false))},"24-hour (13:00)" to {onChange(state.copy(clock24=true))})
-            "duration"->listOf(15,30,45,60,90,120,180,240).map { d -> lengthLabel(0,d) to {onChange(state.copy(defaultDuration=d))} }
-            "theme"->listOf("System" to {onChange(state.copy(theme="system"))},"Light (Cream)" to {onChange(state.copy(theme="light"))},"Dark" to {onChange(state.copy(theme="dark"))})
-            "calendar"->state.calendars.map { b -> b.name to {onChange(state.copy(defaultCalendarId=b.id))} }
+        val options:List<SettingsModalChoice> = when(choose){
+            "week"->listOf(
+                SettingsModalChoice("Sunday",TactileGlyph.DayStart,state.startOnSunday,{onChange(state.copy(startOnSunday=true))}),
+                SettingsModalChoice("Monday",TactileGlyph.Week,!state.startOnSunday,{onChange(state.copy(startOnSunday=false))}),
+            )
+            "time"->listOf(
+                SettingsModalChoice("12-hour (1:00 PM)",TactileGlyph.Clock,!state.clock24,{onChange(state.copy(clock24=false))}),
+                SettingsModalChoice("24-hour (13:00)",TactileGlyph.TimeFormat,state.clock24,{onChange(state.copy(clock24=true))}),
+            )
+            "duration"->listOf(15,30,45,60,90,120,180,240).map{minutes->
+                SettingsModalChoice(lengthLabel(0,minutes),durationTactileGlyph(minutes),state.defaultDuration==minutes,
+                    {onChange(state.copy(defaultDuration=minutes))},tag="default-duration-$minutes")
+            }
+            "theme"->listOf(
+                SettingsModalChoice("System",TactileGlyph.Theme,state.theme=="system",{onChange(state.copy(theme="system"))}),
+                SettingsModalChoice("Light (Cream)",TactileGlyph.Day,state.theme=="light",{onChange(state.copy(theme="light"))}),
+                SettingsModalChoice("Dark",TactileGlyph.Clock,state.theme=="dark",{onChange(state.copy(theme="dark"))}),
+            )
+            "calendar"->state.calendars.map{b->
+                SettingsModalChoice(b.name,TactileGlyph.Calendar,state.defaultCalendarId==b.id,{onChange(state.copy(defaultCalendarId=b.id))},subtitle=b.category.label)
+            }
             else->emptyList()
         }
-        val chosenLabel=when(choose){"week"->if(state.startOnSunday)"Sunday" else "Monday";"time"->if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)";"duration"->lengthLabel(0,state.defaultDuration);"theme"->when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"};else->current?.name}
         TactileModal(onDismissRequest={choose=""}){
-            TactileHeader(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";else->"Default Calendar"})
-            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                options.forEach{(label,apply)->TactileOption(label,glyph=if(choose in listOf("time","duration"))TactileGlyph.Clock else if(choose in listOf("week","calendar"))TactileGlyph.Calendar else TactileGlyph.Layers,
-                    cue=TactileCue.Check,selected=chosenLabel==label,onClick={apply();choose=""})}
+            TactileHeader(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";else->"Default Calendar"},
+                subtitle=if(choose=="duration")"Choose the length of a new timed event." else null)
+            // The height available inside the current safe viewport is shared
+            // with the header and footer. Do not cap long choices to 320dp.
+            Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(if(choose=="duration")5.dp else 7.dp)){
+                options.forEach{choice->
+                    TactileOption(choice.label,subtitle=choice.subtitle,glyph=choice.glyph,
+                        cue=TactileCue.Check,selected=choice.selected,
+                        modifier=if(choice.tag!=null)Modifier.testTag(choice.tag) else Modifier,
+                        onClick={choice.choose();choose=""})
+                }
             }
             TactileFooter(dismiss={TactileAction("Cancel",{choose=""})})
         }

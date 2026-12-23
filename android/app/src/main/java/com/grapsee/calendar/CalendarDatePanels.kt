@@ -55,10 +55,15 @@ import kotlin.math.abs
 
 private data class DatePaper(
     val surface: Color, val panel: Color, val chip: Color, val rule: Color, val ink: Color, val secondary: Color,
-    val blue: Color, val primary: Color, val tint: Color, val error: Color,
+    val blue: Color, val primary: Color, val onPrimary: Color, val tint: Color, val error: Color,
+    val quiet: Color, val offThumb: Color,
 )
-private val dateLight = DatePaper(TactileCream, Color(0xfffbfaf6), Color(0xffefede7), TactileBorder,
-    TactileInk, TactileMuted, TactileCobalt, TactileCobalt, Color(0xffe8edf9), Color(0xff9c333a))
+@Composable
+private fun datePaper() = DatePaper(
+    TactileIvory, TactileCream, TactileField, TactileBorder,
+    TactileInk, TactileMuted, TactileCobalt, TactilePrimary, TactileOnPrimary, TactileTint, TactileError,
+    TactileQuiet, if (calendarDarkTheme()) TactileMuted else TactileIvory,
+)
 private val modalShape = TactileCorners
 private val cellShape = RoundedCornerShape(7.dp)
 private val modalInset = 14.dp
@@ -100,7 +105,12 @@ private fun DateControl(value: String, paper: DatePaper, modifier: Modifier = Mo
         .then(if (outline) Modifier.border(0.75.dp, paper.rule, RoundedCornerShape(10.dp)) else Modifier)
         .clickable(enabled = enabled, role = Role.Button, onClick = tap)
         .padding(horizontal = paddingX, vertical = 4.dp), contentAlignment = Alignment.Center) {
-        DateLabel(value, if (enabled) ink else paper.secondary.copy(alpha = 0.55f), size = 11, strong = strong, align = TextAlign.Center)
+        val foreground=if(enabled) ink else paper.secondary.copy(alpha=.55f)
+        when(value) {
+            "‹" -> TactileIcon(TactileGlyph.ArrowLeft,foreground,15.dp)
+            "›" -> TactileIcon(TactileGlyph.ArrowRight,foreground,15.dp)
+            else -> DateLabel(value,foreground,size=11,strong=strong,align=TextAlign.Center)
+        }
     }
 }
 
@@ -114,7 +124,7 @@ private fun DateDialog(onClose: () -> Unit, bottom: Boolean, content: @Composabl
 internal fun CalendarJumpPanel(
     selected: LocalDate, today: LocalDate, currentView: String, onClose: () -> Unit, onGo: (LocalDate) -> Unit,
 ) {
-    val paper = dateLight
+    val paper = datePaper()
     val locale = Locale.getDefault()
     var staged by rememberSaveable(selected) { mutableStateOf(selected.toString()) }
     val picked = LocalDate.parse(staged)
@@ -167,7 +177,7 @@ internal fun CalendarJumpPanel(
                     stage(today)
                 }
                 Spacer(Modifier.width(7.dp))
-                DateControl("Go", paper, Modifier.testTag("jump-go"), fill = paper.primary, ink = Color.White,
+                DateControl("Go", paper, Modifier.testTag("jump-go"), fill = paper.primary, ink = paper.onPrimary,
                     strong = true, tap = ::commit)
             }
             HorizontalDivider(thickness = 0.75.dp, color = paper.rule)
@@ -321,7 +331,7 @@ internal fun CalendarDateTimePanel(
     startsSunday: Boolean, existing: List<Entry>, editingId: String?, onClose: () -> Unit,
     onDone: (LocalDate, Int, Int, Boolean) -> Unit,
 ) {
-    val paper = dateLight
+    val paper = datePaper()
     val locale = Locale.getDefault()
     var selectedDate by rememberSaveable(date) { mutableStateOf(date.toString()) }
     var monthKey by rememberSaveable(date) { mutableStateOf(YearMonth.from(date).toString()) }
@@ -562,9 +572,9 @@ private fun DatePanelSwitch(checked: Boolean, paper: DatePaper, tap: (Boolean) -
     Box(Modifier.size(48.dp, 40.dp).toggleable(checked, role = Role.Switch, onValueChange = tap)
         .testTag("date-time-all-day").semantics { contentDescription = "All-day" },
         contentAlignment = Alignment.CenterEnd) {
-        Box(Modifier.size(41.dp, 24.dp).background(if (checked) paper.primary else paper.rule, CircleShape)
+        Box(Modifier.size(41.dp, 24.dp).background(if (checked) paper.primary else paper.quiet, CircleShape)
             .padding(2.dp), contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
-            Spacer(Modifier.size(20.dp).shadow(1.dp, CircleShape).background(Color.White, CircleShape))
+            Spacer(Modifier.size(20.dp).shadow(1.dp, CircleShape).background(if(checked) paper.onPrimary else paper.offThumb, CircleShape))
         }
     }
 }
@@ -612,7 +622,7 @@ private fun DatePanelGrid(month: YearMonth, active: LocalDate, sunday: Boolean, 
                             .background(if (selected) paper.primary else Color.Transparent),
                             contentAlignment = Alignment.Center) {
                             DateLabel(candidate.dayOfMonth.toString(), when {
-                                selected -> Color.White
+                                selected -> paper.onPrimary
                                 candidate.month == month.month -> paper.ink
                                 else -> paper.secondary
                             }, size = 12, strong = selected, align = TextAlign.Center)

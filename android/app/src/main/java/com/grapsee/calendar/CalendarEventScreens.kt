@@ -662,16 +662,25 @@ internal fun CalendarEventForm(
                 onFind={pending=null;sheet="starts"},
                 onKeep={finishResolution(draft)})
         } else {
-            TactileAlert(onDismissRequest={pending=null},title={Text("Save changes to the series?")},
-            modifier = Modifier.testTag("calendar-save-series-sheet"),
-            text={Text(when {
-                conflict && event?.repeat!=null -> "This date overlaps another event. Saving changes all occurrences in the series."
-                conflict -> "This event overlaps another on this date. Save both anyway?"
-                else -> "The change applies to every occurrence of this event."
-            })},
-            confirmButton={TactileAction(if(conflict)"Save anyway" else "Save series",
-                { pending = null; onSave(draft) }, primary = true)},
-            dismissButton={TactileAction("Keep editing", { pending = null })})
+            TactileModal(onDismissRequest = { pending = null },
+                modifier = Modifier.testTag("calendar-save-series-sheet"), maxWidth = 320.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val shape = RoundedCornerShape(9.dp)
+                    Box(Modifier.size(35.dp).clip(shape).background(TactileTint)
+                        .border(0.65.dp, TactileBorder, shape), contentAlignment = Alignment.Center) {
+                        EventIcon(EventMark.REPEAT, TactilePrimary)
+                    }
+                    Box(Modifier.weight(1f)) { TactileHeader("Save changes to the series?") }
+                }
+                Text("The change applies to every occurrence of this event.",
+                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    color = TactileInk, fontSize = 13.sp, lineHeight = 19.sp)
+                TactileFooter(
+                    dismiss = { TactileAction("Keep editing", { pending = null }) },
+                    confirm = { TactileAction("Save series", { pending = null; onSave(draft) }, primary = true) },
+                )
+            }
         }
     }
 }

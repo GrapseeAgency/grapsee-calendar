@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -359,15 +361,15 @@ internal fun CalendarDataScreen(
             TactileHeader("Export Format","Choose a format before generating the file.")
             DataModalBody {
                 TactileOption("iCalendar (.ics)","Standard calendar interchange",
-                    glyph=TactileGlyph.Calendar,cue=if(!json) TactileCue.Check else TactileCue.Arrow,
-                    selected=!json,modifier=Modifier.testTag("calendar-data-format-ics")) {
+                    glyph=TactileGlyph.Ics,cue=TactileCue.Check,
+                    selected=!json,modifier=dataRadio("calendar-data-format-ics",!json)) {
                     if(json) redact()
                     json=false
                     pane=null
                 }
                 TactileOption("Calendar JSON (.json)","Structured saved event records",
-                    glyph=TactileGlyph.Layers,cue=if(json) TactileCue.Check else TactileCue.Arrow,
-                    selected=json,modifier=Modifier.testTag("calendar-data-format-json")) {
+                    glyph=TactileGlyph.Json,cue=TactileCue.Check,
+                    selected=json,modifier=dataRadio("calendar-data-format-json",json)) {
                     if(!json) redact()
                     json=true
                     pane=null
@@ -380,7 +382,7 @@ internal fun CalendarDataScreen(
             TactileHeader("Calendars to Include",dataCount(pendingIds.size,"calendar")+" selected")
             DataModalBody {
                 TactileOption(if(selectedAll) "Deselect all" else "Select all",
-                    glyph=TactileGlyph.Layers,cue=if(selectedAll) TactileCue.Check else TactileCue.Add,
+                    glyph=TactileGlyph.CalendarCheck,cue=if(selectedAll) TactileCue.None else TactileCue.Add,
                     modifier=Modifier.testTag("calendar-data-select-all")) {
                     pendingIds=if(selectedAll) emptySet() else available
                 }
@@ -405,15 +407,18 @@ internal fun CalendarDataScreen(
             val recent=maxOf(CALENDAR_FIRST_DAY,today.minusDays(29)) to today
             TactileHeader("Date Range","Both selected dates are included.")
             DataModalBody {
-                DataRangeOption("All time","Keeps any saved repeat rules",unbounded,"calendar-data-range-all") {
+                DataRangeOption("All time","Keeps any saved repeat rules",unbounded,"calendar-data-range-all",
+                    TactileGlyph.Layers) {
                     applyRange(null,null)
                 }
                 DataRangeOption("Last 30 days","Includes today",from==recent.first && through==recent.second,
-                    "calendar-data-range-recent") { applyRange(recent.first,recent.second) }
+                    "calendar-data-range-recent",TactileGlyph.Clock) { applyRange(recent.first,recent.second) }
                 DataRangeOption("This year","January through December",from==thisYear.first && through==thisYear.second,
-                    "calendar-data-range-year") { applyRange(thisYear.first,thisYear.second) }
-                TactileOption("Custom range…","Choose exact start and end dates",glyph=TactileGlyph.Calendar,
-                    modifier=Modifier.testTag("calendar-data-range-custom")) {
+                    "calendar-data-range-year",TactileGlyph.Calendar) { applyRange(thisYear.first,thisYear.second) }
+                val customSelected=!unbounded && (from to through)!=recent && (from to through)!=thisYear
+                TactileOption("Custom range…","Choose exact start and end dates",glyph=TactileGlyph.CalendarCheck,
+                    cue=TactileCue.Check,selected=customSelected,
+                    modifier=dataRadio("calendar-data-range-custom",customSelected)) {
                     rangeStart=from ?: today
                     rangeEnd=through ?: today
                     pane="custom"
@@ -426,7 +431,7 @@ internal fun CalendarDataScreen(
             DataModalBody {
                 TactileOption("Start",dateLabel(rangeStart),glyph=TactileGlyph.Calendar,
                     modifier=Modifier.testTag("calendar-data-custom-start")) { pane="custom-start" }
-                TactileOption("End",dateLabel(rangeEnd),glyph=TactileGlyph.Calendar,
+                TactileOption("End",dateLabel(rangeEnd),glyph=TactileGlyph.CalendarCheck,
                     modifier=Modifier.testTag("calendar-data-custom-end")) { pane="custom-end" }
             }
             TactileFooter(dismiss={ TactileAction("Cancel",close) },
@@ -446,9 +451,9 @@ internal fun CalendarDataScreen(
                 TactileHeader("Privacy & Sensitive Data","Export files can be read by other apps. Include only what you want to share.")
                 DataModalBody {
                     DataModalToggle("Include event notes","Export full saved descriptions",pendingNotes,Role.Switch,
-                        "calendar-export-include-notes",TactileGlyph.Edit){pendingNotes=!pendingNotes}
+                        "calendar-export-include-notes",TactileGlyph.File){pendingNotes=!pendingNotes}
                     DataModalToggle("Include locations & links","Export saved places and event URLs",pendingDetails,Role.Switch,
-                        "calendar-export-include-details",TactileGlyph.Lock){pendingDetails=!pendingDetails}
+                        "calendar-export-include-details",TactileGlyph.Shield){pendingDetails=!pendingDetails}
                 }
                 TactileFooter(dismiss={ TactileAction("Cancel",close) },
                     confirm={ TactileAction("Done",{notes=pendingNotes;details=pendingDetails;pane=null},primary=true) })
@@ -462,7 +467,7 @@ internal fun CalendarDataScreen(
         "attachments" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-attachments-dialog")) {
             TactileHeader("Attachment Cache","This Calendar does not store attachments. There is no cache to clear.")
             DataModalBody {
-                TactileOption("Offline & Storage","View your saved local data",glyph=TactileGlyph.Layers) {
+                TactileOption("Offline & Storage","View your saved local data",glyph=TactileGlyph.Offline) {
                     pane=null
                     onOffline()
                 }
@@ -486,7 +491,7 @@ internal fun CalendarDataScreen(
                 else "Choose a local backup to review before restoring.")
             DataModalBody {
                 backups.forEach { point ->
-                    TactileOption(point.display,"Saved events only",glyph=TactileGlyph.Clock,
+                    TactileOption(point.display,"Saved events only",glyph=TactileGlyph.Restore,
                         modifier=Modifier.testTag("calendar-data-backup-point-${point.key}")) {
                         restoreTarget=point
                         pane="restore"
@@ -508,7 +513,16 @@ internal fun CalendarDataScreen(
                 "This removes saved events after creating a private safety backup. Templates and settings stay unchanged; backups remain available.")
             DataModalBody {
                 OutlinedTextField(clearText,{clearText=it.take(10)},singleLine=true,label={Text("Type CLEAR to confirm")},
-                    modifier=Modifier.fillMaxWidth().testTag("calendar-data-clear-text"))
+                    modifier=Modifier.fillMaxWidth().testTag("calendar-data-clear-text"),
+                    shape=RoundedCornerShape(12.dp),
+                    colors=OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor=TactileField,unfocusedContainerColor=TactileField,
+                        focusedTextColor=TactileInk,unfocusedTextColor=TactileInk,
+                        focusedLabelColor=TactileCobalt,unfocusedLabelColor=TactileMuted,
+                        focusedBorderColor=TactileCobalt,unfocusedBorderColor=TactileBorder,
+                        cursorColor=TactileCobalt,
+                        selectionColors=TextSelectionColors(TactileCobalt,TactileTint),
+                    ))
             }
             TactileFooter(
                 dismiss={ TactileAction("Cancel",::closeClear) },
@@ -531,10 +545,16 @@ internal fun CalendarDataScreen(
 }
 
 @Composable
-private fun DataRangeOption(title: String, subtitle: String, selected: Boolean, tag: String, action: () -> Unit) {
-    TactileOption(title,subtitle,glyph=TactileGlyph.Calendar,
-        cue=if(selected) TactileCue.Check else TactileCue.Arrow,selected=selected,
-        modifier=Modifier.testTag(tag),onClick=action)
+private fun DataRangeOption(title: String, subtitle: String, selected: Boolean, tag: String,
+                            glyph: TactileGlyph, action: () -> Unit) {
+    TactileOption(title,subtitle,glyph=glyph,
+        cue=TactileCue.Check,selected=selected,
+        modifier=dataRadio(tag,selected),onClick=action)
+}
+
+private fun dataRadio(tag: String, checked: Boolean): Modifier = Modifier.testTag(tag).semantics {
+    role=Role.RadioButton
+    selected=checked
 }
 
 @Composable

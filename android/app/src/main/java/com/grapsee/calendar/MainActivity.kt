@@ -80,10 +80,8 @@ open class MainActivity : ComponentActivity() {
                         surface = Color(0xfffaf9f4),
                     )
             MaterialTheme(colorScheme = colors) {
-                CalendarTactileHost {
-                    CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
-                        javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput)
-                }
+                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
+                    javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput)
             }
         }
     }
@@ -483,6 +481,8 @@ private fun CalendarScreen(
         val selectedColors = if (dark) darkColorScheme(primary = Color(0xffa9c0ff)) else
             lightColorScheme(primary = Color(0xff305cb8), surface = Color(0xfffaf9f4), background = Color(0xfffaf9f4))
         MaterialTheme(colorScheme = selectedColors) {
+          // Resolve palette only after the saved app appearance is in scope.
+          CalendarTactileHost {
             Box(Modifier.fillMaxSize()) {
                 stateHolder.SaveableStateProvider(current) {
                 when (current) {
@@ -686,6 +686,7 @@ private fun CalendarScreen(
                         { if (!ready) retry++; error = null },primary=true) },
                 )
             }
+          }
         }
     }
 }

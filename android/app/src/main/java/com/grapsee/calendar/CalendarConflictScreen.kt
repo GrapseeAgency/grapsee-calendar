@@ -222,8 +222,9 @@ internal fun CalendarConflictScreen(
     draft: Entry, events: List<Entry>, onClose: () -> Unit, onSettings: () -> Unit,
     onMove: (Int) -> Unit, onFind: () -> Unit, onKeep: () -> Unit,
 ) {
-    val colors = conflictLight.copy(page=TactileIvory,well=TactileCream,card=TactileIvory,
-        border=TactileBorder,ink=TactileInk,muted=TactileMuted,blue=TactileCobalt)
+    val base = if(calendarDarkTheme()) conflictDark else conflictLight
+    val colors = base.copy(page=TactileIvory,well=TactileCream,card=TactileIvory,
+        border=TactileBorder,ink=TactileInk,muted=TactileMuted,blue=TactilePrimary)
     val workspace = LocalCalendarWorkspace.current
     val clock24 = workspace.clock24
     val deviceZone = ZoneId.systemDefault()

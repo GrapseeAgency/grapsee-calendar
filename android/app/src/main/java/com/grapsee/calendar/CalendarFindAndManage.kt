@@ -239,6 +239,32 @@ private enum class FindDate(val label: String) {
     }
 }
 
+private fun categorySheetGlyph(category: EventCategory): TactileGlyph = when (category) {
+    EventCategory.GENERAL -> TactileGlyph.Calendar
+    EventCategory.WORK -> TactileGlyph.Work
+    EventCategory.PERSONAL -> TactileGlyph.Leaf
+    EventCategory.FOCUS -> TactileGlyph.Target
+}
+
+private fun FindDate.sheetGlyph(): TactileGlyph = when (this) {
+    FindDate.ANY -> TactileGlyph.Calendar
+    FindDate.UPCOMING -> TactileGlyph.ArrowRight
+    FindDate.TODAY -> TactileGlyph.Day
+    FindDate.PAST -> TactileGlyph.ArrowLeft
+}
+
+@Composable
+private fun LocalCalendarNameField(value: String, label: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(value = value, onValueChange = onValueChange, label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(), singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = TactileField, unfocusedContainerColor = TactileField,
+            disabledContainerColor = TactileField, errorContainerColor = TactileField,
+            focusedBorderColor = TactilePrimary, unfocusedBorderColor = TactileBorder,
+            focusedTextColor = TactileInk, unfocusedTextColor = TactileInk,
+        ))
+}
+
 @Composable
 internal fun CalendarSearchScreen(
     events: List<Entry>, calendars: List<CalendarBucket>, today: LocalDate, initialQuery: String,
@@ -367,14 +393,14 @@ internal fun CalendarSearchScreen(
         TactileModal(onDismissRequest = { menu = null }, modifier = Modifier.testTag("search-calendar-sheet"), maxWidth = 318.dp) {
             TactileHeader("Calendars", "Filter search results")
             Spacer(Modifier.height(9.dp))
-            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                TactileOption("All Calendars", glyph = TactileGlyph.Layers, cue = TactileCue.Check,
+                TactileOption("All Calendars", glyph = TactileGlyph.CalendarCheck, cue = TactileCue.Check,
                     selected = calendarId == null, modifier = Modifier.testTag("search-calendar-all")) {
                     calendarId = null; menu = null
                 }
                 calendars.forEach { bucket ->
-                    TactileOption(bucket.name, glyph = TactileGlyph.Calendar, cue = TactileCue.Check,
+                    TactileOption(bucket.name, glyph = categorySheetGlyph(bucket.category), cue = TactileCue.Check,
                         selected = calendarId == bucket.id, modifier = Modifier.testTag("search-calendar-${bucket.id}")) {
                         calendarId = bucket.id; menu = null
                     }
@@ -386,10 +412,10 @@ internal fun CalendarSearchScreen(
         TactileModal(onDismissRequest = { menu = null }, modifier = Modifier.testTag("search-date-sheet"), maxWidth = 318.dp) {
             TactileHeader("Date", "Filter search results")
             Spacer(Modifier.height(9.dp))
-            Column(Modifier.heightIn(max = 272.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FindDate.entries.forEach { value ->
-                    TactileOption(value.label, glyph = TactileGlyph.Clock, cue = TactileCue.Check,
+                    TactileOption(value.label, glyph = value.sheetGlyph(), cue = TactileCue.Check,
                         selected = date == value, modifier = Modifier.testTag("search-date-${value.name}")) {
                         date = value; menu = null
                     }
@@ -574,11 +600,11 @@ internal fun CalendarSetsScreen(
             TactileHeader("Add to Calendars", "Choose what you want to create", status = "Local-First")
             Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState()),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                TactileOption("Add Calendar", "Create a calendar stored on this device",
-                    glyph = TactileGlyph.Calendar, cue = TactileCue.Add,
+                TactileOption("Add Calendar", "Create a local calendar stored on this device",
+                    glyph = TactileGlyph.CalendarAdd, cue = TactileCue.Add,
                     modifier = Modifier.testTag("calendar-add-local")) { openCalendar() }
                 TactileOption("Create Focus Set", "Group active views and toggle calendars together",
-                    glyph = TactileGlyph.Layers, cue = TactileCue.Add,
+                    glyph = TactileGlyph.FocusSet, cue = TactileCue.Add,
                     modifier = Modifier.testTag("calendar-add-focus")) { openFocus() }
             }
             TactileFooter(dismiss = {
@@ -595,10 +621,10 @@ internal fun CalendarSetsScreen(
                 modifier = Modifier.testTag("calendar-category-sheet"), maxWidth = 306.dp) {
                 TactileHeader("Calendar category")
                 Spacer(Modifier.height(7.dp))
-                Column(Modifier.heightIn(max = 254.dp).verticalScroll(rememberScrollState()),
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     EventCategory.entries.forEach { cat ->
-                        TactileOption(cat.label, glyph = TactileGlyph.Calendar, cue = TactileCue.Check,
+                        TactileOption(cat.label, glyph = categorySheetGlyph(cat), cue = TactileCue.Check,
                             selected = category == cat, modifier = Modifier.testTag("calendar-category-${cat.wire}")) {
                             category = cat
                             categoryMenu = false
@@ -609,9 +635,9 @@ internal fun CalendarSetsScreen(
             } else TactileAlert(onDismissRequest={dialog=null},title={Text(if(editingId==null) "Add Calendar" else "Edit Calendar")},
                 modifier = Modifier.testTag("calendar-editor-sheet"),
                 text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name,{name=it.take(60)},label={Text("Calendar name")},singleLine=true)
+                    LocalCalendarNameField(name, "Calendar name") { name = it.take(60) }
                     if(editingId==null && state.calendars.size>=100) Text("Calendar limit reached.")
-                    TactileOption(category.label, "Calendar category", glyph = TactileGlyph.Calendar,
+                    TactileOption(category.label, "Calendar category", glyph = categorySheetGlyph(category),
                         modifier = Modifier.testTag("calendar-show-categories")) { categoryMenu = true }
                 }},
                 confirmButton={TactileAction("Save", primary = true, enabled = legal, onClick={
@@ -631,14 +657,14 @@ internal fun CalendarSetsScreen(
             TactileAlert(onDismissRequest={dialog=null},title={Text(if(editingId==null) "Create Focus Set" else "Edit Focus Set")},
                 modifier = Modifier.testTag("calendar-focus-editor-sheet"),
                 text={Column(Modifier.heightIn(max=330.dp).verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(name,{name=it.take(60)},label={Text("Focus set name")},singleLine=true)
+                    LocalCalendarNameField(name, "Focus set name") { name = it.take(60) }
                     if(editingId==null && state.focusSets.size>=100) Text("Focus set limit reached.")
                     state.calendars.forEach { bucket ->
                         val checked=bucket.id in picked
                         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,role=Role.Checkbox,
                             onValueChange={ picked=ArrayList(if(it) picked+bucket.id else picked-bucket.id) }),
                             verticalAlignment=Alignment.CenterVertically) {
-                            CheckMark(checked,palette,false); Spacer(Modifier.width(8.dp)); Text(bucket.name)
+                            CheckMark(checked,palette,false); Spacer(Modifier.width(8.dp)); Text(bucket.name, color = TactileInk)
                         }
                     }
                     if(editingId!=null) TactileAction("Remove focus set", { dialog = "remove" }, dangerous = true)

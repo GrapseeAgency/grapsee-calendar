@@ -8,7 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,7 +19,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -35,12 +33,12 @@ private data class MenuMode(
 )
 
 private val tactileModes = listOf(
-    MenuMode(CalendarMode.MONTH, "Month View", "Calendar grid with event dots", TactileGlyph.Calendar),
-    MenuMode(CalendarMode.AGENDA, "Agenda View", "Chronological list of your events", TactileGlyph.Layers),
-    MenuMode(CalendarMode.DAY, "Day Timeline", "24-hour schedule for one date", TactileGlyph.Clock),
-    MenuMode(CalendarMode.THREE_DAY, "3-Day View", "Three days shown next to each other", TactileGlyph.Layers),
-    MenuMode(CalendarMode.WEEK, "Week View", "Seven-day calendar grid", TactileGlyph.Calendar),
-    MenuMode(CalendarMode.YEAR, "Year Overview", "A grid of all twelve months", TactileGlyph.Calendar),
+    MenuMode(CalendarMode.MONTH, "Month View", "Calendar grid with event dots", TactileGlyph.Month),
+    MenuMode(CalendarMode.AGENDA, "Agenda View", "Chronological list of your events", TactileGlyph.Agenda),
+    MenuMode(CalendarMode.DAY, "Day Timeline", "24-hour schedule for one date", TactileGlyph.Day),
+    MenuMode(CalendarMode.THREE_DAY, "3-Day View", "Three days shown next to each other", TactileGlyph.ThreeDay),
+    MenuMode(CalendarMode.WEEK, "Week View", "Seven-day calendar grid", TactileGlyph.Week),
+    MenuMode(CalendarMode.YEAR, "Year Overview", "A grid of all twelve months", TactileGlyph.Year),
 )
 private val switchKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six)
 
@@ -50,8 +48,6 @@ internal fun CalendarViewMenu(
     onWeeks: (Boolean) -> Unit, onDismiss: () -> Unit,
 ) {
     val smallText = LocalDensity.current.fontScale <= 1.2f
-    val screenHeight = LocalConfiguration.current.screenHeightDp
-    val listHeight = (screenHeight - 196).coerceIn(85, 398).dp
     val focus = remember { FocusRequester() }
     TactileModal(onDismissRequest = onDismiss, modifier = Modifier.testTag("calendar-view-menu"), maxWidth = 320.dp) {
         Column(
@@ -63,7 +59,7 @@ internal fun CalendarViewMenu(
         ) {
             TactileHeader("Switch Calendar View")
             Spacer(Modifier.height(9.dp))
-            Column(Modifier.fillMaxWidth().heightIn(max = listHeight).verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 tactileModes.forEachIndexed { index, item ->
                     val active = current == item.mode
@@ -74,20 +70,19 @@ internal fun CalendarViewMenu(
                         onMode(item.mode)
                     }
                 }
-                val colors = MaterialTheme.colorScheme
                 val shape = RoundedCornerShape(9.dp)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-                        .background(colors.surface).border(0.75.dp, colors.outlineVariant, shape)
+                        .background(if (showWeeks) TactileTint else TactileField).border(0.75.dp, TactileBorder, shape)
                         .toggleable(value = showWeeks, role = Role.Checkbox, onValueChange = onWeeks)
                         .testTag("calendar-menu-week-numbers").padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = showWeeks, onCheckedChange = null)
                     Spacer(Modifier.width(7.dp))
-                    Text("Show week numbers", color = colors.onSurface, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text("Show week numbers", color = TactileInk, fontSize = 12.sp, lineHeight = 16.sp)
                 }
-                Text("Sync across devices unavailable", color = colors.onSurfaceVariant,
+                Text("Sync across devices unavailable", color = TactileQuiet,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 10.5.sp, lineHeight = 14.sp)
             }
             TactileFooter(dismiss = { TactileAction("Cancel", onDismiss) })

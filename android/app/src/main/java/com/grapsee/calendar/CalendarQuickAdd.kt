@@ -217,19 +217,28 @@ internal fun parseCalendarQuickAdd(raw: String, today: LocalDate, selected: Loca
 
 private data class QuickColors(
     val background:Color,val field:Color,val preview:Color,val ink:Color,val muted:Color,val line:Color,val blue:Color,
-    val whenTint:Color,val locationTint:Color,val tagTint:Color,val dateTint:Color
+    val whenTint:Color,val locationTint:Color,val tagTint:Color,val dateTint:Color,
+    val primary:Color,val onPrimary:Color,val quiet:Color,val dark:Boolean
 )
-private fun quickColors() = QuickColors(TactileIvory,Color.White,Color(0xFFF8F5EE),TactileInk,TactileMuted,TactileBorder,
-    TactileCobalt,Color(0xFFD9E4F7),Color(0xFFF7EAC8),Color(0xFFDAE6F8),Color(0xFFF0EFED))
+@Composable private fun quickColors(): QuickColors {
+    val dark=calendarDarkTheme()
+    // Semantic lexical tints retain their hue families while ensuring light text
+    // remains readable. Surface, input, preview, keycap and CTA all use shared tokens.
+    return QuickColors(TactileIvory,TactileField,TactileCream,TactileInk,TactileMuted,TactileBorder,TactileCobalt,
+        if(dark)Color(0xFF304365) else Color(0xFFD9E4F7),
+        if(dark)Color(0xFF57472B) else Color(0xFFF7EAC8),
+        if(dark)Color(0xFF2F4463) else Color(0xFFDAE6F8),
+        TactileField,TactilePrimary,TactileOnPrimary,TactileQuiet,dark)
+}
 @Composable private fun QuickText(text:String,c:QuickColors,size:Int=12,bold:Boolean=false,muted:Boolean=false,modifier:Modifier=Modifier) =
     Text(text,modifier,color=if(muted)c.muted else c.ink,fontSize=size.sp,lineHeight=(size+3).sp,
         fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal)
 
-private fun quickDot(category:EventCategory)=when(category) {
-    EventCategory.WORK->Color(0xFF2D65CB)
-    EventCategory.PERSONAL->Color(0xFF399B68)
-    EventCategory.FOCUS->Color(0xFF9163BF)
-    EventCategory.GENERAL->Color(0xFF8D938E)
+private fun quickDot(category:EventCategory,dark:Boolean)=when(category) {
+    EventCategory.WORK->if(dark)Color(0xFFABC5FF) else Color(0xFF2D65CB)
+    EventCategory.PERSONAL->if(dark)Color(0xFF79D8A4) else Color(0xFF399B68)
+    EventCategory.FOCUS->if(dark)Color(0xFFCEA9F4) else Color(0xFF9163BF)
+    EventCategory.GENERAL->if(dark)Color(0xFFCDCEC9) else Color(0xFF8D938E)
 }
 
 @Composable private fun QuickMark(kind:String,c:QuickColors,modifier:Modifier=Modifier.size(12.dp)) {
@@ -278,7 +287,7 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
             add(timeEnd,"  "+date+clock+" ",SpanStyle(fontSize=10.sp,color=c.muted,background=c.dateTint))
         }
         parsed.highlights.firstOrNull{it.part==QuickPart.CATEGORY}?.let {
-            add(it.range.first,"● ",SpanStyle(fontSize=11.sp,color=quickDot(entry.category),background=c.tagTint))
+            add(it.range.first,"● ",SpanStyle(fontSize=11.sp,color=quickDot(entry.category,c.dark),background=c.tagTint))
         }
     }
     val mapping=IntArray(n+1)
@@ -409,7 +418,7 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
                                 QuickMark("pin",c,Modifier.size(11.dp));Spacer(Modifier.width(6.dp));QuickText(entry.location,c,11)
                             }
                             Row(verticalAlignment=Alignment.CenterVertically) {
-                                Box(Modifier.size(9.dp).background(quickDot(entry.category),CircleShape));Spacer(Modifier.width(6.dp))
+                                Box(Modifier.size(9.dp).background(quickDot(entry.category,c.dark),CircleShape));Spacer(Modifier.width(6.dp))
                                 QuickText(workspace.bucket(entry.bucketId).name,c,11)
                             }
                             entry.repeat?.let { rule ->
@@ -445,10 +454,10 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
                         QuickText("on Calendar",c,11,muted=true)
                     }
                     Spacer(Modifier.width(6.dp))
-                    Box(Modifier.clip(RoundedCornerShape(7.dp)).background(if(entry!=null)c.blue else c.line)
+                    Box(Modifier.clip(RoundedCornerShape(7.dp)).background(if(entry!=null)c.primary else c.quiet)
                         .clickable(enabled=entry!=null,role=Role.Button,onClick=::create).testTag("quick-add-create")
                         .heightIn(min=26.dp).padding(horizontal=8.dp,vertical=5.dp),contentAlignment=Alignment.Center) {
-                        Text("Create Event [↵ Enter]",color=if(entry!=null)Color.White else c.muted,
+                        Text("Create Event [↵ Enter]",color=if(entry!=null)c.onPrimary else c.muted,
                             fontSize=11.sp,lineHeight=14.sp,fontWeight=FontWeight.SemiBold)
                     }
                 }

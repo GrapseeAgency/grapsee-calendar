@@ -258,9 +258,9 @@ internal fun CalendarLinksScreen(prefs:CalendarLinkPreferences,events:List<Entry
         val current=if(chooser=="video")draft.videoProvider else draft.mapProvider
         TactileModal(onDismissRequest={chooser=""}){
             TactileHeader(if(chooser=="video")"Default Video Provider" else "Default Map Provider","Choose your preferred provider. No account is linked.")
-            Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 options.forEach{(key,label)->
-                    TactileOption(label,glyph=TactileGlyph.Arrow,cue=TactileCue.Check,selected=key==current,onClick={
+                    TactileOption(label,glyph=if(chooser=="video"){if(key=="manual")TactileGlyph.Link else TactileGlyph.Video}else{if(key=="system")TactileGlyph.Pin else TactileGlyph.Globe},cue=TactileCue.Check,selected=key==current,onClick={
                         draft=if(chooser=="video")draft.copy(videoProvider=key) else draft.copy(mapProvider=key)
                         chooser=""
                     })
@@ -272,9 +272,9 @@ internal fun CalendarLinksScreen(prefs:CalendarLinkPreferences,events:List<Entry
     if(chooser=="venues"){
         TactileModal(onDismissRequest={chooser=""}){
             TactileHeader("Saved venues on this device","No online address search, map tiles or traffic data are stored here.","Local-First")
-            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                if(venues.isEmpty())Text("Locations you save in events appear here.")
-                else venues.forEach{Text(it,Modifier.fillMaxWidth().padding(vertical=7.dp));HorizontalDivider()}
+            Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                if(venues.isEmpty())Text("Locations you save in events appear here.",color=TactileMuted)
+                else venues.forEach{Text(it,Modifier.fillMaxWidth().padding(vertical=7.dp),color=TactileInk);HorizontalDivider(color=TactileBorder)}
             }
             TactileFooter(dismiss=if(draft.recentVenues.isNotEmpty()){{TactileAction("Clear recent",{chooser="clear"},dangerous=true)}} else null,
                 confirm={TactileAction("Done",{chooser=""},primary=true)})
