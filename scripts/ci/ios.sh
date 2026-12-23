@@ -70,7 +70,7 @@ export_capture() {
 # A passing, independently asserted image can be kept even if an unrelated
 # interaction or the other capture fails. Failed captures keep the full job red.
 capture_status=0
-for screen in home agenda day three-day week year; do
+for screen in home agenda day three-day week year detail editor search calendars templates settings; do
   export_capture "$screen" || capture_status=1
 done
 xcrun xcresulttool get test-results summary --path "$temp/ui.xcresult" >"$temp/ui-summary.json"

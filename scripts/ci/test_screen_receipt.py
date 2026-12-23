@@ -47,6 +47,12 @@ class CaptureGateTests(unittest.TestCase):
             'three-day': 'testThreeDayTimelineScreenshot',
             'week': 'testWeekTimelineScreenshot',
             'year': 'testYearOverviewScreenshot',
+            'detail': 'testEventDetailScreenshot',
+            'editor': 'testEventEditorScreenshot',
+            'search': 'testEventSearchScreenshot',
+            'calendars': 'testCalendarsFocusSetsScreenshot',
+            'templates': 'testEventTemplatesScreenshot',
+            'settings': 'testCalendarSettingsScreenshot',
         }
         def node(method, status):
             return dict(nodeType='Test Case', nodeIdentifier=f'CalendarJourneyUITests/{method}()', result=status)

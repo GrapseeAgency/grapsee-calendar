@@ -52,12 +52,16 @@ enum Days {
       return day
     }
   }
-  // The Home design is Sunday-first, including adjacent dates and six complete weeks.
-  static func homeMonthDates(_ selected: Date) -> [Date] {
+  // Home always includes adjacent dates and six complete weeks.
+  static func homeMonthDates(_ selected: Date, mondayFirst: Bool = false) -> [Date] {
     guard let first = calendar.date(from: calendar.dateComponents([.year, .month], from: selected))
     else { return [] }
-    let preceding = calendar.component(.weekday, from: first) - 1
+    let preceding = (calendar.component(.weekday, from: first) + (mondayFirst ? 5 : 6)) % 7
     return (0..<42).compactMap { calendar.date(byAdding: .day, value: $0 - preceding, to: first) }
+  }
+  static func weekdaySymbols(mondayFirst: Bool) -> [String] {
+    let symbols = calendar.veryShortStandaloneWeekdaySymbols
+    return mondayFirst ? Array(symbols.dropFirst()) + Array(symbols.prefix(1)) : symbols
   }
   static func display(_ d: Date, _ template: String) -> String {
     let f = DateFormatter()
@@ -83,6 +87,9 @@ struct PlanEvent: Identifiable, Codable, Equatable {
   var end: Int?
   var notes: String
   var category: CalendarCategory? = nil
+  var calendarID: UUID? = nil
+  var location: String? = nil
+  var url: String? = nil
   var displayCategory: CalendarCategory { category ?? .general }
   var durationMinutes: Int {
     guard let start, let end else { return 0 }
@@ -93,6 +100,17 @@ struct PlanEvent: Identifiable, Codable, Equatable {
       title.utf16.count <= 160
     else { throw Problem("Use a title of 1–160 characters.") }
     guard notes.utf16.count <= 4000 else { throw Problem("Keep notes under 4,001 characters.") }
+    if let location {
+      guard location.utf16.count <= 360 && !location.contains(where: { $0.isNewline })
+      else { throw Problem("Use a single location line of up to 360 characters.") }
+    }
+    if let url, !url.isEmpty {
+      guard url.utf16.count <= 2048, let parts = URLComponents(string: url),
+            let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+            let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+            !url.contains(where: { $0.isWhitespace })
+      else { throw Problem("Use an http or https web address.") }
+    }
     guard Days.date(day) != nil else { throw Problem("Choose a date between 1900 and 2100.") }
     switch (start, end) {
     case (nil, nil): break
@@ -150,11 +168,98 @@ struct EventFile {
   }
 }
 
-/** One saved event represented as a floating RFC 5545 calendar file. */
+struct CustomCalendar: Identifiable, Codable, Equatable {
+  var id = UUID()
+  var name: String
+  var accent: CalendarCategory
+}
+struct CalendarFocusSet: Identifiable, Codable, Equatable {
+  var id = UUID()
+  var name: String
+  var keys: Set<String>
+}
+struct CalendarTemplate: Identifiable, Codable, Equatable {
+  var id = UUID()
+  var event: PlanEvent
+  var uses = 0
+}
+struct CalendarPreferences: Codable, Equatable {
+  var duration = 60
+  var calendarKey = CalendarCategory.general.rawValue
+  var theme = "system"
+  var mondayFirst = false
+  var twelveHour = false
+}
+struct CalendarWorkspace: Codable, Equatable {
+  var version = 1
+  var calendars: [CustomCalendar] = []
+  var focusSets: [CalendarFocusSet] = []
+  var templates: [CalendarTemplate] = []
+  var visible: Set<String>? = nil
+  var preferences = CalendarPreferences()
+
+  func checked() throws -> Self {
+    func validName(_ name: String) -> Bool {
+      !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
+        && name.utf16.count <= 80
+    }
+    guard version == 1, Set(calendars.map(\.id)).count == calendars.count,
+      Set(focusSets.map(\.id)).count == focusSets.count, Set(templates.map(\.id)).count == templates.count,
+      calendars.allSatisfy({ validName($0.name) }), focusSets.allSatisfy({ validName($0.name) }),
+      templates.allSatisfy({ $0.uses >= 0 }), (5...720).contains(preferences.duration),
+      ["system", "light", "dark"].contains(preferences.theme)
+    else { throw Problem("Calendar workspace is invalid.") }
+    for template in templates { _ = try template.event.checked() }
+    return self
+  }
+}
+
+struct CalendarWorkspaceFile {
+  let url: URL
+  func read() throws -> CalendarWorkspace {
+    let data: Data
+    do { data = try Data(contentsOf: url) } catch let error as NSError
+      where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError
+    { return CalendarWorkspace() }
+    return try JSONDecoder().decode(CalendarWorkspace.self, from: data).checked()
+  }
+  func write(_ snapshot: CalendarWorkspace) throws {
+    var folder = url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    #if os(iOS)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try folder.setResourceValues(values)
+    #endif
+    let bytes = try JSONEncoder().encode(snapshot.checked())
+    #if os(iOS)
+      try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+    #else
+      try bytes.write(to: url, options: .atomic)
+    #endif
+  }
+}
+
+/** One or more saved events represented as a floating RFC 5545 calendar file. */
 enum CalendarExport {
   static func bytes(
-    _ event: PlanEvent, includeNotes: Bool = false, exportedAt: Date = Date()
+    _ event: PlanEvent, includeNotes: Bool = false, includeDetails: Bool = false, exportedAt: Date = Date()
   ) throws -> Data {
+    try bytes([event], includeNotes: includeNotes, includeDetails: includeDetails, exportedAt: exportedAt)
+  }
+
+  static func bytes(
+    _ events: [PlanEvent], includeNotes: Bool = false, includeDetails: Bool = false, exportedAt: Date = Date()
+  ) throws -> Data {
+    guard Set(events.map(\.id)).count == events.count else { throw Problem("Duplicate event identifier.") }
+    let header = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Grapsee//Calendar//EN"]
+    let components = try events.flatMap {
+      try lines(for: $0, includeNotes: includeNotes, includeDetails: includeDetails, exportedAt: exportedAt)
+    }
+    return Data((header + components + ["END:VCALENDAR"]).map(fold).joined().utf8)
+  }
+
+  private static func lines(for event: PlanEvent, includeNotes: Bool, includeDetails: Bool, exportedAt: Date) throws -> [String] {
     let e = try event.checked()
     let day = e.day.replacingOccurrences(of: "-", with: "")
     let timestamp = DateFormatter()
@@ -163,7 +268,6 @@ enum CalendarExport {
     timestamp.timeZone = Days.utc
     timestamp.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
     var lines = [
-      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Grapsee//Calendar//EN",
       "BEGIN:VEVENT", "UID:" + e.id.uuidString.lowercased(),
       "DTSTAMP:" + timestamp.string(from: exportedAt),
     ]
@@ -178,8 +282,11 @@ enum CalendarExport {
     }
     lines.append("SUMMARY:" + escape(e.title))
     if includeNotes && !e.notes.isEmpty { lines.append("DESCRIPTION:" + escape(e.notes)) }
-    lines += ["END:VEVENT", "END:VCALENDAR"]
-    return Data(lines.map(fold).joined().utf8)
+    if includeDetails {
+      if let location = e.location, !location.isEmpty { lines.append("LOCATION:" + escape(location)) }
+      if let raw = e.url, let url = URL(string: raw), !raw.isEmpty { lines.append("URL:" + url.absoluteString) }
+    }
+    return lines + ["END:VEVENT"]
   }
 
   private static func localTime(_ day: String, _ minutes: Int) -> String {

@@ -15,14 +15,18 @@ final class CalendarJourneyUITests: XCTestCase {
     let discarded = "Discard this draft"
     create(original, in: app)
     row(original, in: app).tap()
+    detailEdit(in: app)
     enterTitle(revised, in: app)
     app.buttons["calendar.save"].tap()
+    closeDetail(in: app)
     assertGone(row(original, in: app))
     XCTAssertTrue(row(revised, in: app).waitForExistence(timeout: 8))
 
     row(revised, in: app).tap()
+    detailEdit(in: app)
     enterTitle(discarded, in: app)
     app.buttons["calendar.cancel"].tap()
+    closeDetail(in: app)
     XCTAssertTrue(row(revised, in: app).waitForExistence(timeout: 8))
     XCTAssertFalse(row(discarded, in: app).exists)
 
@@ -33,7 +37,7 @@ final class CalendarJourneyUITests: XCTestCase {
     row(revised, in: reopened).tap()
     requestDelete(in: reopened)
     reopened.buttons["Keep event"].tap()
-    XCTAssertTrue(reopened.textFields["calendar.title"].waitForExistence(timeout: 8))
+    XCTAssertTrue(reopened.buttons["calendar.detail.edit"].waitForExistence(timeout: 8))
     requestDelete(in: reopened)
     reopened.buttons["Delete"].tap()
     assertGone(row(revised, in: reopened))
@@ -87,6 +91,7 @@ final class CalendarJourneyUITests: XCTestCase {
     XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
 
     savedRow.tap()
+    openDetailExport(in: app)
     let notesChoice = app.buttons["calendar.export.notes"]
     let disclosure = app.staticTexts["calendar.export.disclosure"]
     func assertDisclosure(_ expected: String) {
@@ -108,9 +113,11 @@ final class CalendarJourneyUITests: XCTestCase {
     notesChoice.tap()
     assertDisclosure("The full saved notes will be included in this file.")
     // Do not open a destination or export actual data from the UI test.
-    app.buttons["calendar.cancel"].tap()
+    app.buttons["calendar.export.cancel"].tap()
+    closeDetail(in: app)
     XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
     savedRow.tap()
+    openDetailExport(in: app)
     for _ in 0..<4 where !notesChoice.isHittable { app.swipeUp() }
     XCTAssertTrue(notesChoice.isHittable)
     XCTAssertEqual(notesChoice.label, "Include saved notes")
@@ -196,6 +203,9 @@ final class CalendarJourneyUITests: XCTestCase {
     let result = app.buttons.matching(identifier: "calendar.search.result").firstMatch
     XCTAssertTrue(result.waitForExistence(timeout: 8))
     result.tap()
+    XCTAssertTrue(app.buttons["calendar.detail.edit"].waitForExistence(timeout: 8))
+    closeDetail(in: app)
+    app.buttons["calendar.panel.done"].tap()
     XCTAssertTrue(row("Morning Review & Plan", in: app).waitForExistence(timeout: 8))
 
     app.buttons["calendar.mode.Day"].tap()
@@ -248,10 +258,12 @@ final class CalendarJourneyUITests: XCTestCase {
     let first = row("Morning Review & Plan", in: app)
     XCTAssertTrue(first.waitForExistence(timeout: 8))
     first.tap()
+    detailEdit(in: app)
     let editor = app.textFields["calendar.title"]
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
     XCTAssertEqual(editor.value as? String, "Morning Review & Plan")
     app.buttons["calendar.cancel"].tap()
+    closeDetail(in: app)
 
     let scroll = app.scrollViews.firstMatch
     XCTAssertTrue(scroll.exists)
@@ -372,8 +384,10 @@ final class CalendarJourneyUITests: XCTestCase {
     XCTAssertTrue(saved.waitForExistence(timeout: 8))
     XCTAssertTrue(saved.label.contains("13:30–14:30"))
     saved.tap()
+    detailEdit(in: app)
     XCTAssertTrue(app.textFields["calendar.title"].waitForExistence(timeout: 8))
     app.buttons["calendar.cancel"].tap()
+    closeDetail(in: app)
 
     app.buttons["calendar.mode.3-Day"].tap()
     XCTAssertTrue(app.buttons["calendar.timeline.day.2027-01-14"].waitForExistence(timeout: 8))
@@ -420,6 +434,158 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
+  func testEventDetailScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    row("Prototype Walkthrough: Button States", in: app).tap()
+    XCTAssertTrue(app.buttons["calendar.detail.edit"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Sample Workshop"].exists)
+    captureTimeline("calendar-detail-reference-ios")
+  }
+
+  @MainActor
+  func testEventEditorScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    row("Prototype Walkthrough: Button States", in: app).tap()
+    detailEdit(in: app)
+    XCTAssertTrue(app.textFields["calendar.title"].waitForExistence(timeout: 8))
+    XCTAssertEqual(app.textFields["calendar.title"].value as? String, "Prototype Walkthrough: Button States")
+    captureTimeline("calendar-editor-reference-ios")
+  }
+
+  @MainActor
+  func testEventSearchScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    let query = populateSearch("Prototype", in: app)
+    query.typeText("\n")
+    XCTAssertTrue(app.staticTexts["UPCOMING MATCHES (2)"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["PAST MATCHES (1)"].exists)
+    captureTimeline("calendar-search-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarsFocusSetsScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    app.buttons["calendar.layers"].tap()
+    assertWorkspace("Calendars & Focus Sets", in: app)
+    XCTAssertTrue(app.buttons["calendar.category.work"].exists)
+    captureTimeline("calendar-calendars-reference-ios")
+  }
+
+  @MainActor
+  func testEventTemplatesScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    openTemplates(in: app)
+    assertWorkspace("Event Templates", in: app)
+    XCTAssertTrue(app.staticTexts["Morning Review & Plan"].exists)
+    captureTimeline("calendar-templates-reference-ios")
+  }
+
+  @MainActor
+  func testCalendarSettingsScreenshot() {
+    continueAfterFailure = false
+    let app = launchEditorReference()
+    app.buttons["calendar.about"].tap()
+    assertWorkspace("Settings", in: app)
+    XCTAssertTrue(app.buttons["calendar.settings.duration"].exists)
+    captureTimeline("calendar-settings-reference-ios")
+  }
+
+  @MainActor
+  func testEditorDetailsAndLocalCalendarPersist() {
+    continueAfterFailure = false
+    let token = UUID()
+    let app = launchEditorReference(token)
+    app.buttons["calendar.layers"].tap()
+    let add = app.buttons["calendar.calendar.add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 8))
+    add.tap()
+    let name = app.textFields["calendar.workspace.name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 8))
+    name.tap()
+    name.typeText("Sample Projects Two")
+    app.buttons["calendar.workspace.save"].tap()
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sample Projects Two")).firstMatch.waitForExistence(timeout: 8))
+    app.buttons["calendar.panel.done"].tap()
+
+    newEvent(in: app)
+    enterTitle("Test Workshop Followup", in: app)
+    let location = app.textFields["calendar.editor.location"]
+    XCTAssertTrue(location.waitForExistence(timeout: 8))
+    location.tap()
+    location.typeText("Sample Study Room")
+    app.buttons["calendar.save"].tap()
+    XCTAssertTrue(row("Test Workshop Followup", in: app).waitForExistence(timeout: 8))
+    app.terminate()
+
+    let reopened = launchEditorReference(token)
+    XCTAssertTrue(row("Test Workshop Followup", in: reopened).waitForExistence(timeout: 8))
+    row("Test Workshop Followup", in: reopened).tap()
+    XCTAssertTrue(reopened.staticTexts["Sample Study Room"].waitForExistence(timeout: 8))
+    closeDetail(in: reopened)
+    reopened.buttons["calendar.layers"].tap()
+    XCTAssertTrue(reopened.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sample Projects Two")).firstMatch.waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  private func launchEditorReference(_ token: UUID = UUID()) -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString
+    app.launchEnvironment["GRAPSEE_CALENDAR_EDITOR_PREVIEW"] = "1"
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+    ]
+    app.launch()
+    XCTAssertTrue(row("Prototype Walkthrough: Button States", in: app).waitForExistence(timeout: 8))
+    return app
+  }
+  @MainActor
+  private func openTemplates(in app: XCUIApplication) {
+    app.descendants(matching: .any).matching(identifier: "calendar.month").firstMatch.tap()
+    let option = app.buttons["Event Templates"]
+    XCTAssertTrue(option.waitForExistence(timeout: 8))
+    option.tap()
+  }
+  @MainActor
+  private func assertWorkspace(_ title: String, in app: XCUIApplication) {
+    let header = app.staticTexts["calendar.workspace.title"]
+    XCTAssertTrue(header.waitForExistence(timeout: 8))
+    XCTAssertEqual(header.label, title)
+  }
+  @MainActor
+  private func populateSearch(_ text: String, in app: XCUIApplication) -> XCUIElement {
+    app.buttons["calendar.search"].tap()
+    let query = app.textFields["calendar.search.query"]
+    XCTAssertTrue(query.waitForExistence(timeout: 8))
+    query.tap()
+    query.typeText(text)
+    return query
+  }
+  @MainActor
+  private func detailEdit(in app: XCUIApplication) {
+    let edit = app.buttons["calendar.detail.edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 8))
+    edit.tap()
+  }
+  @MainActor
+  private func closeDetail(in app: XCUIApplication) {
+    let close = app.buttons["calendar.detail.back"]
+    XCTAssertTrue(close.waitForExistence(timeout: 8))
+    close.tap()
+  }
+  @MainActor
+  private func openDetailExport(in app: XCUIApplication) {
+    let export = app.buttons["calendar.detail.export"]
+    XCTAssertTrue(export.waitForExistence(timeout: 8))
+    export.tap()
+  }
+
+  @MainActor
   private func launch(_ token: UUID) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString
@@ -463,7 +629,7 @@ final class CalendarJourneyUITests: XCTestCase {
 
   @MainActor
   private func requestDelete(in app: XCUIApplication) {
-    let button = app.buttons["calendar.delete.request"]
+    let button = app.buttons["calendar.detail.delete"]
     for _ in 0..<3 where !button.isHittable { app.swipeUp() }
     XCTAssertTrue(button.isHittable)
     button.tap()

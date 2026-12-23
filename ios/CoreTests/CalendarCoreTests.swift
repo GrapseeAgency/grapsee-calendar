@@ -106,4 +106,52 @@ final class CalendarCoreTests: XCTestCase {
       XCTAssertEqual(try Data(contentsOf: f.url), b)
     }
   }
+  func testAddedFieldsRoundTripAndStayOutOfExportByDefault() throws {
+    var e = event("Workshop", s: 540, e: 600)
+    e.calendarID = UUID()
+    e.location = "Study Room, A"
+    e.url = "https://example.com/workshop"
+    e.notes = "Private note"
+    let f = tempFile()
+    try f.write([e])
+    XCTAssertEqual(try f.read(), [e])
+    let plain = String(decoding: try CalendarExport.bytes([e, event("Review")]), as: UTF8.self)
+    XCTAssertEqual(plain.components(separatedBy: "BEGIN:VEVENT").count - 1, 2)
+    XCTAssertFalse(plain.contains("Private note"))
+    XCTAssertFalse(plain.contains("LOCATION:"))
+    XCTAssertFalse(plain.contains("URL:"))
+    let consented = String(decoding: try CalendarExport.bytes(e, includeDetails: true), as: UTF8.self)
+    XCTAssertTrue(consented.contains("LOCATION:Study Room\\, A"))
+    XCTAssertTrue(consented.contains("URL:https://example.com/workshop"))
+    XCTAssertFalse(consented.contains("Private note"))
+    e.url = "file:///local-file"
+    XCTAssertThrowsError(try e.checked())
+  }
+
+  func testWorkspacePersistsVisibilitySetsAndTemplates() throws {
+    let f = CalendarWorkspaceFile(url: tempFile().url)
+    XCTAssertEqual(try f.read(), CalendarWorkspace())
+    let local = CustomCalendar(name: "Sample Projects", accent: .focus)
+    var next = CalendarWorkspace()
+    next.calendars = [local]
+    next.visible = [local.id.uuidString, "focus"]
+    next.focusSets = [CalendarFocusSet(name: "Quiet Work", keys: ["focus"])]
+    next.templates = [CalendarTemplate(event: event("Template"))]
+    next.preferences.mondayFirst = true
+    next.preferences.duration = 45
+    next.preferences.calendarKey = local.id.uuidString
+    try f.write(next)
+    XCTAssertEqual(try f.read(), next)
+    var invalid = next
+    invalid.calendars.append(local)
+    XCTAssertThrowsError(try f.write(invalid))
+    XCTAssertEqual(try f.read(), next)
+  }
+
+  func testMondayPreferenceChangesMonthAlignment() throws {
+    let january = try XCTUnwrap(Days.date("2027-01-12"))
+    XCTAssertEqual(Days.homeMonthDates(january, mondayFirst: true).first.map(Days.key), "2026-12-28")
+    XCTAssertEqual(Days.weekdaySymbols(mondayFirst: true).last, Days.weekdaySymbols(mondayFirst: false).first)
+  }
+
 }

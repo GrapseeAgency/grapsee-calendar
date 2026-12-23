@@ -136,3 +136,63 @@ jobs:
             ${{ runner.temp }}/calendar-visual/ios-year.json
           if-no-files-found: error
           retention-days: 5
+      - name: Keep the passing synthetic iPhone Event Detail capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.detail_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-detail-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-detail.png
+            ${{ runner.temp }}/calendar-visual/ios-detail.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Event Editor capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.editor_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-editor-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-editor.png
+            ${{ runner.temp }}/calendar-visual/ios-editor.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Event Search capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.search_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-search-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-search.png
+            ${{ runner.temp }}/calendar-visual/ios-search.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Calendars & Focus Sets capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.calendars_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-calendars-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-calendars.png
+            ${{ runner.temp }}/calendar-visual/ios-calendars.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Event Templates capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.templates_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-templates-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-templates.png
+            ${{ runner.temp }}/calendar-visual/ios-templates.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Settings capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.settings_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-settings-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-settings.png
+            ${{ runner.temp }}/calendar-visual/ios-settings.json
+          if-no-files-found: error
+          retention-days: 5

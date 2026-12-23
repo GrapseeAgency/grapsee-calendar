@@ -41,6 +41,12 @@ SCREEN_TESTS = {
     'three-day': 'testThreeDayTimelineScreenshot',
     'week': 'testWeekTimelineScreenshot',
     'year': 'testYearOverviewScreenshot',
+    'detail': 'testEventDetailScreenshot',
+    'editor': 'testEventEditorScreenshot',
+    'search': 'testEventSearchScreenshot',
+    'calendars': 'testCalendarsFocusSetsScreenshot',
+    'templates': 'testEventTemplatesScreenshot',
+    'settings': 'testCalendarSettingsScreenshot',
 }
 
 
