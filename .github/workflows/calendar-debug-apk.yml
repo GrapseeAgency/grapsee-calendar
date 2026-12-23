@@ -34,7 +34,7 @@ jobs:
           grep -x "sdkVersion:'26'" <<<"$package"
           signature="$("$build_tools/apksigner" verify --verbose --print-certs "$apk")"
           printf '%s\n' "$signature"
-          grep -E '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' <<<"$signature"
+          grep -E '^(V2 Signer:|Signer #1) certificate DN: .*CN=Android Debug(,|$)' <<<"$signature"
           mkdir -p "$RUNNER_TEMP/calendar-debug"
           out="$RUNNER_TEMP/calendar-debug/Grapsee-Calendar-debug-${GITHUB_SHA}.apk"
           cp "$apk" "$out"
