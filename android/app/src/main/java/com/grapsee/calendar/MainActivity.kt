@@ -31,12 +31,20 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import java.io.File
 import java.io.IOException
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -56,9 +64,11 @@ open class MainActivity : ComponentActivity() {
     protected open fun calendarStore(context: Context): Store = storeProvider(context)
     protected open fun loadCalendar(store: Store): List<Entry> = store.load()
     internal open fun workspaceDefaults(): CalendarWorkspace = CalendarWorkspace()
+    protected open fun quickAddInitialInput(): String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val exportWriter = ViewModelProvider(this)[CalendarPickerExportWriter::class.java]
         enableEdgeToEdge()
         setContent {
             val colors =
@@ -74,9 +84,55 @@ open class MainActivity : ComponentActivity() {
                         surface = Color(0xfffaf9f4),
                     )
             MaterialTheme(colorScheme = colors) {
-                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults, javaClass == MainActivity::class.java)
+                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
+                    javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput)
             }
         }
+    }
+}
+
+/** Finishes the user's chosen write across configuration changes without retaining an Activity. */
+internal class CalendarPickerExportWriter : ViewModel() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var writing by mutableStateOf(false)
+        private set
+
+    fun finish(context: Context, staging: CalendarBulkExportStaging, token: String?, destination: Uri?) {
+        if (token == null && (destination == null || writing)) return
+        val appContext = context.applicationContext
+        writing = true
+        scope.launch {
+            val expired = "This export expired or was interrupted. Generate it again to save a file."
+            val message = try {
+                // Finish this one result even if the UI is destroyed while copying or closing the file.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    when {
+                        destination == null -> { staging.discard(token); null }
+                        token == null -> expired
+                        else -> {
+                            staging.consume(token) {
+                                if (destination.scheme != "content") throw IOException()
+                                appContext.contentResolver.openOutputStream(destination, "w")
+                            }
+                            "Calendar file saved."
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: CalendarBulkExportUnavailable) {
+                expired
+            } catch (_: Exception) {
+                "Could not finish writing the calendar file. Check the destination."
+            } finally {
+                writing = false
+            }
+            if (message != null) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onCleared() {
+        scope.cancel()
     }
 }
 
@@ -88,11 +144,16 @@ private fun CalendarScreen(
     loadEvents: (Store) -> List<Entry>,
     openDefaults: () -> CalendarWorkspace,
     allowNotices: Boolean,
+    exportWriter: CalendarPickerExportWriter,
+    newQuickInput: () -> String,
 ) {
     val ctx = LocalContext.current
     val store = remember { openStore(ctx.applicationContext) }
     val fallbackWorkspace = remember { openDefaults() }
     val scope = rememberCoroutineScope()
+    val staging = remember(ctx.applicationContext) {
+        CalendarBulkExportStaging(File(ctx.applicationContext.cacheDir, "calendar-export-staging"))
+    }
     val stateHolder = rememberSaveableStateHolder()
     val settingsWrites = remember { Mutex() }
     val noticeWrites = remember { Mutex() }
@@ -103,7 +164,6 @@ private fun CalendarScreen(
     var workspaceReady by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var exportWriting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var today by remember { mutableStateOf(initialDate()) }
@@ -133,8 +193,10 @@ private fun CalendarScreen(
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var includeNotes by rememberSaveable { mutableStateOf(false) }
-    var exportSnapshot by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var jsonSnapshot by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    // Android instance state contains these opaque handles, never calendar bytes.
+    var pendingIcsToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingJsonToken by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportPending = pendingIcsToken != null || pendingJsonToken != null
     var backupPoints by remember { mutableStateOf<List<CalendarBackupPoint>>(emptyList()) }
     var importPreview by remember { mutableStateOf<List<Entry>?>(null) }
     var shortcutRequest by rememberSaveable { mutableStateOf<String?>(null) }
@@ -143,6 +205,12 @@ private fun CalendarScreen(
     var quickSeedWire by rememberSaveable { mutableStateOf<String?>(null) }
     val quickSeed=remember(quickSeedWire){quickSeedWire?.let { runCatching { Codec.decode(it).singleOrNull() }.getOrNull() }}
 
+    LaunchedEffect(staging) {
+        withContext(Dispatchers.IO) {
+            try { staging.purgeExpired() }
+            catch (_: Exception) { android.util.Log.w("CalendarExport", "Private export cache could not be cleaned.") }
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             today = initialDate()
@@ -290,40 +358,15 @@ private fun CalendarScreen(
             busy = false
         }
     }
-    fun acceptExport(destination: Uri?, snapshot: ByteArray?) {
-        if (exportWriting) return
-        exportWriting = true
-        val appContext = ctx.applicationContext
-        launchCalendarDocumentWrite(
-            scope, Dispatchers.IO, destination, snapshot,
-            open = { selected ->
-                if (selected.scheme != "content") throw IOException()
-                appContext.contentResolver.openOutputStream(selected, "w")
-            },
-        ) { result ->
-            exportWriting = false
-            val message = result.fold(
-                onSuccess = {
-                    when (it) {
-                        CalendarDocumentResult.CANCELLED -> null
-                        CalendarDocumentResult.NO_SNAPSHOT -> "This export was interrupted. Tap Save .ics file again."
-                        CalendarDocumentResult.SAVED -> "Event file saved."
-                    }
-                },
-                onFailure = { "Could not finish writing the event file. Check the destination." },
-            )
-            if (message != null) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
-        }
-    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
-        val snapshot = exportSnapshot
-        exportSnapshot = null
-        acceptExport(uri, snapshot)
+        val token = pendingIcsToken
+        pendingIcsToken = null
+        exportWriter.finish(ctx, staging, token, uri)
     }
-    val jsonPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val snapshot=jsonSnapshot
-        jsonSnapshot=null
-        acceptExport(uri,snapshot)
+    val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val token = pendingJsonToken
+        pendingJsonToken = null
+        exportWriter.finish(ctx, staging, token, uri)
     }
     val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null && uri.scheme=="content" && ready && !busy) {
@@ -340,22 +383,47 @@ private fun CalendarScreen(
             }
         }
     }
-    fun exportData(selection:CalendarDataSelection) {
-        if(exportWriting||busy)return
-        busy=true
-        val saved=data
+    fun stageExport(json: Boolean, filename: String, prepare: () -> ByteArray) {
+        if (!ready || busy || exportWriter.writing || pendingIcsToken != null || pendingJsonToken != null) return
+        busy = true
         scope.launch {
-            val result=withContext(Dispatchers.IO) { runCatching { makeCalendarFile(saved,selection) } }
-            busy=false
-            result.onSuccess { bytes ->
-                try {
-                    if(selection.json) { jsonSnapshot=bytes;jsonPicker.launch("Grapsee-Calendar.json") }
-                    else { exportSnapshot=bytes;picker.launch("Grapsee-Calendar.ics") }
-                } catch (_: ActivityNotFoundException) {
-                    jsonSnapshot=null;exportSnapshot=null;error="No file picker is available."
+            var staged: String? = null
+            var deliveredToPicker = false
+            try {
+                // Only the selected and redacted bytes returned by prepare are written to private cache.
+                withContext(Dispatchers.IO) { staged = staging.stage(prepare()) }
+                if (json) {
+                    pendingJsonToken = staged
+                    jsonPicker.launch(filename)
+                } else {
+                    pendingIcsToken = staged
+                    picker.launch(filename)
                 }
-            }.onFailure { error=it.message?.take(120) ?: "Could not prepare the selected events." }
+                deliveredToPicker = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: ActivityNotFoundException) {
+                error = "No document picker is available."
+            } catch (invalid: IllegalArgumentException) {
+                error = invalid.message?.take(120) ?: "Could not prepare the selected events."
+            } catch (_: Exception) {
+                error = "Could not prepare the selected events."
+            } finally {
+                if (!deliveredToPicker) {
+                    if (json) pendingJsonToken = null else pendingIcsToken = null
+                }
+                busy = false
+                if (!deliveredToPicker && staged != null) {
+                    // A destroyed composition may cancel while stage() is still doing disk IO.
+                    withContext(NonCancellable + Dispatchers.IO) { staging.discard(staged) }
+                }
+            }
         }
+    }
+    fun exportData(selection: CalendarDataSelection) {
+        val saved = data
+        val filename = if (selection.json) "Grapsee-Calendar.json" else "Grapsee-Calendar.ics"
+        stageExport(selection.json, filename) { makeCalendarFile(saved, selection) }
     }
     fun doBackup() {
         if(!ready||busy)return
@@ -392,7 +460,7 @@ private fun CalendarScreen(
         "Pass · ${body.size} events, ${settings.templates.size} templates"
     }.getOrElse { "Could not verify the local files. Nothing changed." }
     fun requestExport(id: String) {
-        if (exportWriting) return
+        if (busy || exportWriter.writing || exportPending) return
         includeNotes = false
         exportTarget = id
     }
@@ -494,7 +562,8 @@ private fun CalendarScreen(
                 }
             }
 
-            if(quickOpen) CalendarQuickAddPanel(today,day,workspace,onCancel={quickOpen=false},onCreate=::startQuickDraft)
+            if (quickOpen) CalendarQuickAddPanel(today, day, workspace, onCancel = { quickOpen = false },
+                onCreate = ::startQuickDraft, initialInput = newQuickInput())
             eventShortcut?.let { action ->
                 val options=remember(data,day){occurrencesBetween(data,day,day)}
                 AlertDialog(onDismissRequest={eventShortcut=null},title={Text("Choose an event")},
@@ -575,20 +644,14 @@ private fun CalendarScreen(
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = {
-                            val out = runCatching {
-                                if (id == "all") CalendarExport.calendar(data, includeNotes)
-                                else CalendarExport.bytes(requireNotNull(selected), includeNotes)
-                            }
+                        TextButton(enabled = !busy && !exportWriter.writing && !exportPending, onClick = {
+                            val notes = includeNotes
+                            val saved = data
                             exportTarget = null
-                            out.onSuccess {
-                                exportSnapshot = it
-                                try { picker.launch(if (id == "all") "Grapsee-Calendar.ics" else "Grapsee-event.ics") }
-                                catch (_: ActivityNotFoundException) {
-                                    exportSnapshot = null
-                                    error = "No document picker is available."
-                                }
-                            }.onFailure { error = "Could not prepare this calendar export." }
+                            stageExport(false, if (id == "all") "Grapsee-Calendar.ics" else "Grapsee-event.ics") {
+                                if (id == "all") CalendarExport.calendar(saved, notes)
+                                else CalendarExport.bytes(requireNotNull(selected), notes)
+                            }
                         }) { Text("Save .ics file") }
                     },
                     dismissButton = { TextButton(onClick = { exportTarget = null }) { Text("Cancel") } },

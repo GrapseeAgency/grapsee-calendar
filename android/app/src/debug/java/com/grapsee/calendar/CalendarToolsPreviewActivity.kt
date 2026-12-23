@@ -9,6 +9,8 @@ import java.util.UUID
 class CalendarToolsPreviewActivity : MainActivity() {
     override fun calendarDate(): LocalDate = calendarWorkspacePreviewDay
     override fun calendarMinute(): Int = 624
+    override fun quickAddInitialInput(): String =
+        "Product Concept Review Jan 12 2027 10am to 11:30am at Studio 4B #work"
     override fun calendarStore(context: Context): Store = Store(context, FILE)
     override fun loadCalendar(store: Store): List<Entry> {
         val old = store.load()
@@ -38,6 +40,9 @@ internal fun calendarWorkspacePreviewEvents(): List<Entry> {
         sample("prototype", calendarWorkspacePreviewTitle, 0, 600, 690, "Sample Workshop / Studio B",
             "Check the compact cards and compare the draft with yesterday’s outline. Record the final decisions before the sample handoff.",
             "https://example.org/calendar-demo"),
+        // A real isolated commitment lets the reference conflict be opened by saving the Quick Add draft.
+        sample("planning-overlap", "Workshop Kickoff & Scope", 0, 600, 660,
+            "Sample Studio A", "Review the discussion outline and assign sample follow-ups."),
         sample("workbench", "Design Review: Grid and Spacing", 9, 840, 930, "Example studio"),
         sample("studio", "Monthly Design Review: Workshop", 21, 600, 690, "Prototype room", "Plan the next sample workshop."),
         sample("archive", "Design Review: Sample Accessibility", -28, 600, 660, "Sample desk"),
@@ -80,6 +85,9 @@ internal fun calendarWorkspacePreviewDefaults(): CalendarWorkspace {
         defaultCalendarId = "work",
         theme = "light",
         clock24 = false,
+        links = CalendarLinkPreferences(videoProvider = "google", recentVenues = listOf(
+            "Sample Studio A", "Sample Studio B", "Practice Room 2C", "Example Workshop",
+        )),
         templates = listOf(
             template("sample-plan", "Daily Studio Check-in", EventCategory.WORK, 510, 555, "Sample studio",
                 "Check the current examples and jot down the decisions to bring to the next rehearsal.", 6),

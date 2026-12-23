@@ -1,7 +1,12 @@
 package com.grapsee.calendar
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Bundle
 import android.os.Environment
+import android.os.Parcel
 import android.util.AtomicFile
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -11,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -140,6 +146,69 @@ class CalendarHomeInstrumentedTest {
     }
 
     @Test
+    fun bulkExportSavesOnlyAHandleInRealActivityStateAndCancelsCleanly() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        val filename = "bulk-export-state-${UUID.randomUUID()}.json"
+        val store = Store(ctx, filename)
+        val originalStore = MainActivity.storeProvider
+        val stage = File(ctx.cacheDir, "calendar-export-staging")
+        val existing = stage.list().orEmpty().toSet()
+        val activity = AtomicReference<MainActivity>()
+        val savedState = AtomicReference<Result<Pair<Int, Long>>>()
+        val interceptor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT || intent.type != "application/json") return null
+                // Capture the actual calendar Activity's bundle with the CreateDocument
+                // result pending, then return a cancellation without using a real provider.
+                savedState.set(runCatching {
+                    val state = Bundle()
+                    instrumentation.callActivityOnSaveInstanceState(requireNotNull(activity.get()), state)
+                    val parcel = Parcel.obtain()
+                    try {
+                        state.writeToParcel(parcel, 0)
+                        val payload = stage.listFiles().orEmpty().single {
+                            it.name !in existing && it.name.endsWith(".ready")
+                        }
+                        parcel.dataSize() to payload.length()
+                    } finally {
+                        parcel.recycle()
+                    }
+                })
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(interceptor)
+        try {
+            val start = LocalDate.of(2020, 1, 1)
+            store.save((1..4800).map { index ->
+                Entry.create(("Fictional meeting $index " + "planning draft ".repeat(12)).take(155),
+                    start.plusDays(index.toLong()), 600, 630, "Excluded synthetic notes",
+                    UUID(0, index.toLong()).toString(), EventCategory.WORK)
+            })
+            MainActivity.storeProvider = { Store(it, filename) }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity.set(it) }
+                compose.onNodeWithContentDescription("Calendar settings").performClick()
+                compose.onNodeWithText("Export All Data (.ics)", substring = false).performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-data-format").performScrollTo().performClick()
+                compose.onNodeWithText("Calendar JSON (.json)", substring = false).performClick()
+                compose.onNodeWithTag("calendar-data-generate").performScrollTo().assertIsEnabled().performClick()
+                compose.waitUntil(15_000) { savedState.get() != null }
+                val (parcelBytes, stagedBytes) = savedState.get().getOrThrow()
+                assertTrue("Exercise a real export above Binder's shared buffer", stagedBytes > 1_048_576L)
+                assertTrue("Complete Activity state should stay below 50 KiB: $parcelBytes", parcelBytes < 50 * 1024)
+                compose.waitUntil(10_000) { stage.list().orEmpty().all { it in existing } }
+            }
+        } finally {
+            instrumentation.removeMonitor(interceptor)
+            MainActivity.storeProvider = originalStore
+            AtomicFile(File(ctx.noBackupFilesDir, filename)).delete()
+            AtomicFile(File(ctx.noBackupFilesDir, "$filename.workspace.json")).delete()
+        }
+    }
+
+    @Test
     fun newCalendarToolsReachRealSettingsAndAnUnsavedEditor() {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val filename="tools-navigation-${UUID.randomUUID()}.json"
@@ -155,7 +224,12 @@ class CalendarHomeInstrumentedTest {
                 compose.onNodeWithText("Done",substring=false).performClick()
                 compose.onNodeWithText("Keyboard & Power Shortcuts",substring=false).performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-shortcuts").assertIsDisplayed()
-                compose.onNodeWithTag("shortcut-quick").performScrollTo().performClick()
+                for (command in listOf("today", "next", "previous", "search", "jump", "view-1", "view-6",
+                    "new", "edit", "delete", "duplicate", "all-day", "calendars", "focus", "quick", "guide")) {
+                    compose.onNodeWithTag("shortcut-$command").assertHasClickAction()
+                }
+                compose.onNodeWithTag("shortcuts-quick-fab").assertHasClickAction()
+                compose.onNodeWithTag("shortcuts-quick-footer").performClick()
                 compose.onNodeWithTag("calendar-quick-add").assertIsDisplayed()
                 compose.onNodeWithTag("quick-add-input").performTextInput("Sample review tomorrow at 1pm")
                 compose.onNodeWithTag("quick-add-preview").performScrollTo().assertIsDisplayed()

@@ -16,10 +16,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -115,17 +120,17 @@ internal fun calendarRescheduleSlots(draft: Entry, events: List<Entry>): List<In
 private data class ConflictColors(
     val page: Color, val well: Color, val card: Color, val border: Color, val ink: Color, val muted: Color,
     val amber: Color, val amberBorder: Color, val amberInk: Color, val rose: Color, val blue: Color,
-    val blueCard: Color, val blueBorder: Color, val profile: Color,
+    val blueCard: Color, val blueBorder: Color, val profile: Color, val warmStripe: Color, val warning: Color,
 )
 private val conflictLight = ConflictColors(
-    Color(0xfffaf9f4), Color(0xfff8f5ef), Color(0xfffdfcf8), Color(0xffdedad3), Color(0xff171815), Color(0xff57564f),
-    Color(0xfffff2d1), Color(0xffdcb65f), Color(0xff734522), Color(0xfff8dfd5), Color(0xff2e60d5),
-    Color(0xffedf2fe), Color(0xffbdc9e7), Color(0xffdcd4c7),
+    Color(0xfffaf9f4), Color(0xfff8f5ef), Color(0xfffcfbf7), Color(0xffdedad3), Color(0xff171815), Color(0xff57564f),
+    Color(0xfffff2d2), Color(0xffddba65), Color(0xff7d452e), Color(0xfff8e0d6), Color(0xff2e60d5),
+    Color(0xffeaf0fc), Color(0xff9ca7bd), Color(0xffdcd4c7), Color(0xffdb664d), Color(0xffe6a53b),
 )
 private val conflictDark = ConflictColors(
     Color(0xff17191d), Color(0xff1e2025), Color(0xff26292f), Color(0xff41454d), Color(0xfff2f1ec), Color(0xffc8c6be),
     Color(0xff3c3223), Color(0xff8b703b), Color(0xffffcf84), Color(0xff4b302b), Color(0xff315fd0),
-    Color(0xff25334b), Color(0xff4b6089), Color(0xff454138),
+    Color(0xff25334b), Color(0xff667896), Color(0xff454138), Color(0xffe98268), Color(0xffeab565),
 )
 private val conflictMargin = 13.5.dp
 private val conflictCard = RoundedCornerShape(10.dp)
@@ -145,8 +150,14 @@ private fun ConflictLabel(value: String, ink: Color, modifier: Modifier = Modifi
 private fun conflictTime(minute: Int, clock24: Boolean): String =
     LocalTime.of(minute / 60, minute % 60).format(if (clock24) conflictClock24 else conflictClock12)
 
-private fun conflictElapsed(span: ConflictSpan): String {
+private fun conflictElapsed(span: ConflictSpan, verbose: Boolean = false): String {
     val mins = span.duration.toMinutes().coerceAtLeast(1)
+    if (verbose) {
+        val hours = mins / 60
+        val remainder = mins % 60
+        return listOfNotNull(if (hours > 0) "$hours " + if (hours == 1L) "hour" else "hours" else null,
+            if (remainder > 0) "$remainder min" else null).joinToString(" ")
+    }
     return listOfNotNull(if (mins >= 60) "${mins / 60}h" else null, if (mins % 60 > 0 || mins < 60) "${mins % 60}m" else null)
         .joinToString(" ")
 }
@@ -213,7 +224,8 @@ internal fun CalendarConflictScreen(
     onMove: (Int) -> Unit, onFind: () -> Unit, onKeep: () -> Unit,
 ) {
     val colors = if (calendarDarkTheme()) conflictDark else conflictLight
-    val clock24 = LocalCalendarWorkspace.current.clock24
+    val workspace = LocalCalendarWorkspace.current
+    val clock24 = workspace.clock24
     val deviceZone = ZoneId.systemDefault()
     val zone = draft.zoneId?.let { runCatching { calendarZone(it) }.getOrNull() } ?: deviceZone
     val existing = remember(draft, events, deviceZone) { calendarConflicts(draft, events) }
@@ -256,26 +268,28 @@ internal fun CalendarConflictScreen(
             Column(Modifier.weight(1f).fillMaxWidth().background(colors.well).verticalScroll(rememberScrollState())
                 .padding(start = conflictMargin, end = conflictMargin, top = if (compact) 8.dp else 14.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 0.dp else 78.dp).clip(conflictCard)
+                Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 3.5.dp)
+                    .heightIn(min = if (compact) 0.dp else 78.dp).clip(conflictCard)
                     .background(if (existing.isNotEmpty()) colors.amber else colors.card)
                     .border(0.9.dp, if (existing.isNotEmpty()) colors.amberBorder else colors.border, conflictCard)
-                    .padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (existing.isNotEmpty()) ConflictGlyph("warning", colors.amberInk)
+                    .padding(horizontal = 13.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (existing.isNotEmpty()) ConflictGlyph("warning", colors.warning)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ConflictLabel((if (existing.isNotEmpty()) "Conflict Detected" else "No current conflict") +
                             " • ${draft.day.format(conflictDate)}", colors.ink, strong = true, size = 13)
                         ConflictLabel(when (existing.size) {
                             0 -> "No overlapping event is now saved on your local calendars."
-                            1 -> "This event overlaps an existing commitment on your local calendars."
+                            1 -> "This event overlaps an existing commitment on your ${workspace.bucket(existing.single().bucketId).name} calendar."
                             else -> "This event overlaps ${existing.size} existing commitments on your local calendars."
                         }, colors.ink)
                     }
                 }
                 if (closest != null && closestSpan != null && proposed != null && overlap != null) {
                     ConflictBlock(colors) {
-                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(start = 10.5.dp, end = 10.5.dp, top = 10.dp, bottom = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             val description = if (draft.start == null) "All day" else visibleConflictRange(proposed, draft.day, zone, clock24)
-                            ConflictLabel("SCHEDULE COMPARISON ($description)", colors.muted, size = 11, strong = true)
+                            ConflictLabel("SCHEDULE COMPARISON ($description)", colors.muted, size = 11)
                             val elapsed = Duration.between(minOf(proposed.start, closestSpan.start),
                                 maxOf(proposed.end, closestSpan.end)).toHours()
                             val shortInterval = minOf(proposed.duration.toMinutes(), closestSpan.duration.toMinutes()) < 45
@@ -299,7 +313,7 @@ internal fun CalendarConflictScreen(
                     }
                 }
                 ConflictLabel("RECOMMENDED RESOLUTIONS", colors.muted,
-                    Modifier.padding(start = 10.dp).semantics { heading() }, size = 11, strong = true)
+                    Modifier.padding(start = 10.5.dp, top = if (compact) 0.dp else 2.dp).semantics { heading() }, size = 11)
                 slots.forEachIndexed { index, minute ->
                     val window = conflictTime(minute, clock24) + " – " + conflictTime(minute + wallDuration, clock24)
                     ConflictChoice(
@@ -313,7 +327,7 @@ internal fun CalendarConflictScreen(
                     ConflictLabel("No later same-day opening fits the current duration.", colors.muted,
                         Modifier.padding(horizontal = 10.dp), size = 11)
                 ConflictChoice("Find another time…", "Open date and time to choose a different slot",
-                    colors, "conflict-find-time", onClick = onFind)
+                    colors, "conflict-find-time", showChevron = false, onClick = onFind)
                 ConflictChoice(if (existing.isNotEmpty()) "Save anyway (Double-book)" else "Save event",
                     if (existing.isNotEmpty()) "Keep the overlapping schedule" else "Save the current date and time",
                     colors, "conflict-save-anyway", onClick = onKeep)
@@ -337,37 +351,72 @@ internal fun CalendarConflictScreen(
     }
 }
 
+private fun Modifier.proposalOutline(color: Color, radius: Dp): Modifier = drawWithContent {
+    drawContent()
+    val stroke = 0.8.dp.toPx()
+    val epsilon = stroke / 2
+    if (size.width > stroke && size.height > stroke) {
+        drawRoundRect(
+            color = color, topLeft = Offset(epsilon, epsilon),
+            size = Size(size.width - stroke, size.height - stroke),
+            cornerRadius = CornerRadius(radius.toPx()),
+            style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.6.dp.toPx(), 2.1.dp.toPx()))),
+        )
+    }
+}
+
 @Composable
 private fun ConflictEventTile(event: Entry, span: ConflictSpan, day: LocalDate, zone: ZoneId, clock24: Boolean,
     colors: ConflictColors, proposed: Boolean, modifier: Modifier = Modifier, timeline: Boolean = false) {
     val fill = if (proposed) colors.blueCard else colors.amber
-    val stripe = if (proposed) colors.blue else colors.amberBorder
+    val stripe = if (proposed) colors.blue else colors.warmStripe
     val shape = RoundedCornerShape(7.dp)
+    val calendarName = LocalCalendarWorkspace.current.bucket(event.bucketId).name
+    val realHours = if (event.start == null) "All day" else visibleConflictRange(span, day, zone, clock24)
+    val info = if (proposed) listOf("Proposed", event.location.takeIf { it.isNotBlank() }, conflictElapsed(span))
+        else listOf("Calendar: $calendarName", event.location.takeIf { it.isNotBlank() })
+    val meta = info.filterNotNull().joinToString(" • ")
     Box(modifier.fillMaxWidth().clip(shape).background(fill)
-        .border(0.85.dp, if (proposed) colors.blueBorder else colors.amberBorder, shape)) {
+        .then(if (proposed) Modifier.proposalOutline(colors.blueBorder, 7.dp)
+            else Modifier.border(0.85.dp, colors.amberBorder, shape))
+        .semantics { contentDescription = "${if (proposed) "Proposed" else "Existing"}: ${event.title}, $realHours, $meta" }) {
         Box(Modifier.matchParentSize()) {
-            Spacer(Modifier.fillMaxHeight().width(4.dp).background(stripe))
+            Spacer(Modifier.fillMaxHeight().width(4.5.dp).background(stripe))
         }
-        Column(Modifier.padding(start = 9.dp, end = 5.dp, top = 6.dp, bottom = 6.dp),
+        Column(Modifier.padding(start = 9.5.dp, end = 5.dp, top = 6.dp, bottom = 5.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            ConflictLabel(if (proposed) "Proposed" else "Existing", colors.muted, size = 10, strong = true)
-            ConflictLabel(event.title, colors.ink, size = 11, strong = true,
-                lines = if (timeline) 2 else Int.MAX_VALUE)
-            ConflictLabel(if (event.start == null) "All day" else visibleConflictRange(span, day, zone, clock24),
-                colors.ink, size = 10)
-            if (!timeline) ConflictLabel(event.category.label +
-                (if (event.location.isNotBlank()) " • ${event.location}" else ""), colors.muted, size = 10)
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Top) {
+                if (!proposed) ConflictGlyph("warning", colors.warning, Modifier.size(11.dp))
+                ConflictLabel(event.title, colors.ink, Modifier.weight(1f), size = 11, strong = true,
+                    lines = if (timeline) 2 else Int.MAX_VALUE)
+            }
+            ConflictLabel(realHours, colors.muted, size = 10, lines = 1)
+            ConflictLabel(meta, colors.muted, size = 10, lines = if (timeline) 3 else Int.MAX_VALUE)
         }
     }
 }
 
 @Composable
 private fun ConflictOverlap(overlap: ConflictSpan, day: LocalDate, zone: ZoneId, clock24: Boolean, colors: ConflictColors) {
-    Row(Modifier.fillMaxWidth().background(colors.rose, RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 5.dp),
+    Row(Modifier.fillMaxWidth().background(colors.rose, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        ConflictLabel("↕", colors.amberInk, strong = true)
-        ConflictLabel("Overlap: ${conflictElapsed(overlap)} • ${visibleConflictRange(overlap, day, zone, clock24)}",
-            colors.amberInk, size = 10, strong = true)
+        Canvas(Modifier.width(6.dp).height(28.dp)) {
+            val x = center.x
+            val y0 = 2.dp.toPx()
+            val y1 = size.height - y0
+            val hook = 2.4.dp.toPx()
+            val stroke = 0.8.dp.toPx()
+            drawLine(colors.amberInk, Offset(x, y0), Offset(x, y1), stroke, StrokeCap.Round)
+            for (direction in listOf(-1, 1)) {
+                val dx = direction * hook
+                drawLine(colors.amberInk, Offset(x, y0), Offset(x + dx, y0 + hook), stroke, StrokeCap.Round)
+                drawLine(colors.amberInk, Offset(x, y1), Offset(x + dx, y1 - hook), stroke, StrokeCap.Round)
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            ConflictLabel("Overlap: ${conflictElapsed(overlap, verbose = true)}", colors.amberInk, size = 11, strong = true)
+            ConflictLabel("(${visibleConflictRange(overlap, day, zone, clock24)})", colors.amberInk, size = 10)
+        }
     }
 }
 
@@ -382,15 +431,17 @@ private fun ConflictTimeline(draft: Entry, planned: ConflictSpan, existing: Entr
     val duration = tickCount * 30L
     val height = 237.dp
     fun offset(at: Instant): Dp = height * (Duration.between(first, at).toSeconds() / (duration * 60f))
-    BoxWithConstraints(Modifier.fillMaxWidth().height(height + 10.dp)) {
-        val left = 58.dp
+    val shorterExisting = offset(planned.end) - offset(busy.end) >= 35.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().height(height + if (shorterExisting) 16.dp else 39.dp)) {
+        val left = 61.5.dp
         val gap = 6.dp
         val lane = (maxWidth - left - gap) / 2
-        val startY = 5.dp
+        val startY = 10.dp
         Canvas(Modifier.matchParentSize()) {
             for (i in 0..tickCount) {
                 val y = (startY + height * (i.toFloat() / tickCount)).toPx()
-                drawLine(colors.border, Offset(left.toPx(), y), Offset(size.width, y), 0.75.dp.toPx())
+                if (i == 0 || i == tickCount)
+                    drawLine(colors.border, Offset(left.toPx(), y), Offset(size.width, y), 0.75.dp.toPx())
                 drawCircle(colors.muted.copy(alpha = 0.55f), 2.1.dp.toPx(), Offset(3.dp.toPx(), y))
             }
         }
@@ -401,19 +452,20 @@ private fun ConflictTimeline(draft: Entry, planned: ConflictSpan, existing: Entr
                 Modifier.offset(x = 9.dp, y = startY + height * (i.toFloat() / tickCount) - 7.dp), size = 10,
             )
         }
-        Box(Modifier.offset(x = left, y = startY + offset(overlap.start))
-            .width(maxWidth - left).height((offset(overlap.end) - offset(overlap.start)).coerceAtLeast(2.dp))
-            .background(colors.rose.copy(alpha = 0.65f)))
+        if (shorterExisting) {
+            Box(Modifier.offset(x = left, y = startY + offset(busy.end))
+                .width(lane + gap).height((offset(planned.end) - offset(busy.end)).coerceAtLeast(2.dp))
+                .background(colors.rose))
+        }
         fun card(span: ConflictSpan, laneIndex: Int): Modifier = Modifier
             .offset(x = left + (lane + gap) * laneIndex, y = startY + offset(span.start))
             .width(lane).height((offset(span.end) - offset(span.start)).coerceAtLeast(30.dp))
         ConflictEventTile(existing, busy, draft.day, zone, clock24, colors, false, card(busy, 0), timeline = true)
         ConflictEventTile(draft, planned, draft.day, zone, clock24, colors, true, card(planned, 1), timeline = true)
         val exactEnd = maxOf(offset(busy.end), offset(planned.end))
-        val roomInBusyColumn = offset(planned.end) - offset(busy.end) >= 32.dp
-        val noteAnchor = if (roomInBusyColumn) offset(busy.end) else exactEnd
-        Box(Modifier.offset(x = left, y = (startY + noteAnchor + 2.dp).coerceAtMost(height - 30.dp))
-            .width(if (roomInBusyColumn) lane else maxWidth - left)) {
+        val noteAnchor = if (shorterExisting) offset(busy.end) else exactEnd
+        Box(Modifier.offset(x = left, y = startY + noteAnchor + 1.dp)
+            .width(if (shorterExisting) lane else maxWidth - left)) {
             ConflictOverlap(overlap, draft.day, zone, clock24, colors)
         }
     }
@@ -421,14 +473,14 @@ private fun ConflictTimeline(draft: Entry, planned: ConflictSpan, existing: Entr
 
 @Composable
 private fun ConflictChoice(title: String, subtitle: String, colors: ConflictColors, tag: String,
-    prominent: Boolean = false, onClick: () -> Unit) {
+    prominent: Boolean = false, showChevron: Boolean = true, onClick: () -> Unit) {
     ConflictBlock(colors, Modifier.clickable(role = Role.Button, onClick = onClick).testTag(tag)) {
         Row(Modifier.fillMaxWidth().heightIn(min = if (prominent) 71.dp else 49.dp)
             .padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    if (prominent) ConflictGlyph("bolt", colors.amberInk)
+                    if (prominent) ConflictGlyph("bolt", colors.warning, Modifier.size(13.dp))
                     ConflictLabel(title, colors.ink, Modifier.weight(1f), size = 13, strong = true)
                 }
                 ConflictLabel(subtitle, colors.muted, size = 11)
@@ -436,7 +488,7 @@ private fun ConflictChoice(title: String, subtitle: String, colors: ConflictColo
                     Modifier.clip(RoundedCornerShape(7.dp)).background(colors.well).padding(horizontal = 6.dp, vertical = 2.dp),
                     size = 10)
             }
-            ConflictGlyph("next", colors.muted)
+            if (showChevron) ConflictGlyph("next", colors.muted)
         }
     }
 }
