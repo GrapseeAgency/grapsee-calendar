@@ -286,7 +286,7 @@ internal fun CalendarHome(
                 }
                 IconButton(onClick = onCalendars,
                     modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Filter calendars" }) {
-                    Glyph(CalendarGlyph.LAYERS, if (hiddenCategories == 0) colors.ink else colors.todayInk, Modifier.size(20.dp))
+                    Glyph(CalendarGlyph.LAYERS, if ((prefs.hidden.isEmpty() && prefs.activeFocus == null)) colors.ink else colors.todayInk, Modifier.size(20.dp))
                 }
                 IconButton(onClick = onSettings,
                     modifier = Modifier.width(39.dp).height(48.dp).semantics { contentDescription = "Calendar settings" }) {
