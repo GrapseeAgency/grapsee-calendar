@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 // All display values are local wall dates/minutes. UTC below is arithmetic only,
 // never a conversion of a user's event into an instant.
@@ -255,12 +256,16 @@ enum CalendarOccurrence {
   /// Source ids remain intact for editing and exporting the original series.
   /// Only transient copies carry occurrenceToken, and checked() rejects them on write.
   static func visible(_ saved: [PlanEvent], start: Date, end: Date, viewingZone: TimeZone = .current,
-                      keepFutureOneOffs: Bool = false) -> [PlanEvent] {
+                      keepFutureOneOffs: Bool = false, keepFutureSeries: Bool = false) -> [PlanEvent] {
+    let start = max(start, Days.date("1900-01-01")!)
+    let end = min(end, Days.date("2100-12-31")!)
     guard end >= start else { return [] }
     var output: [PlanEvent] = []
     let cal = Days.calendar
-    let zoneLookbehind = cal.date(byAdding: .day, value: -2, to: start) ?? start
-    let zoneLookahead = cal.date(byAdding: .day, value: 2, to: end) ?? end
+    let firstSupported = Days.date("1900-01-01")!
+    let lastSupported = Days.date("2100-12-31")!
+    let zoneLookbehind = max(firstSupported, cal.date(byAdding: .day, value: -2, to: start) ?? start)
+    let zoneLookahead = min(lastSupported, cal.date(byAdding: .day, value: 2, to: end) ?? end)
     for event in saved {
       guard let base = Days.date(event.day) else { continue }
       let locked = event.timeZoneID.flatMap(CalendarWallTime.validZone)
@@ -269,9 +274,13 @@ enum CalendarOccurrence {
       let endBound = locked == nil ? end : zoneLookahead
       let canDisplay: (Date) -> Bool = { $0 >= start && (includeOutsideEnd || $0 <= end) }
       if let rule = event.repeatRule {
-        let last = min(endBound, rule.until.flatMap { Days.date($0) } ?? endBound)
+        // Beyond the ordinary display horizon, retain only the next real
+        // occurrence when the series otherwise has no visible rows.
+        let searchEnd = keepFutureSeries ? lastSupported : endBound
+        let last = min(searchEnd, rule.until.flatMap { Days.date($0) } ?? searchEnd)
         var cursor = rule.count != nil ? base : max(base, startBound)
         var used = 0
+        var hasVisible = false
         while cursor <= last && (rule.count.map { used < $0 } ?? true) {
           if rule.matches(cursor, anchor: base) {
             // Recurrence count is a property of source dates, never of how a viewer's clock
@@ -280,12 +289,41 @@ enum CalendarOccurrence {
               used += 1
               if cursor >= startBound {
                 let occurrences = display(event, date: cursor, locked: locked, viewingZone: viewingZone)
-                output += occurrences.filter { Days.date($0.day).map(canDisplay) ?? false }
+                let visible = occurrences.filter { Days.date($0.day).map(canDisplay) ?? false }
+                if !visible.isEmpty { hasVisible = true; output += visible }
+                if keepFutureSeries && !hasVisible {
+                  let future = occurrences.filter { item in
+                    Days.date(item.day).map { $0 > end } ?? false
+                  }
+                  if !future.isEmpty { output += future; break }
+                }
               }
             }
           }
-          guard let next = cal.date(byAdding: .day, value: 1, to: cursor), next > cursor else { break }
-          cursor = next
+          if hasVisible && cursor >= endBound { break }
+          // A yearly rule can match only the anchor month/day. Skip directly
+          // between its anniversaries without walking decades of civil days.
+          if rule.frequency == .yearly {
+            let origin = cal.dateComponents([.year, .month, .day], from: base)
+            let currentYear = cal.component(.year, from: cursor)
+            let anchorYear = origin.year!
+            let yearOffset = currentYear - anchorYear
+            let year = anchorYear + (yearOffset / rule.interval + 1) * rule.interval
+            // If this year's anniversary is still ahead, inspect it first.
+            let firstYear = yearOffset % rule.interval == 0 ? currentYear : year
+            var candidateYear = firstYear
+            var candidate: Date?
+            while candidateYear <= 2100 {
+              let key = String(format: "%04d-%02d-%02d", candidateYear, origin.month!, origin.day!)
+              if let date = Days.date(key), date > cursor { candidate = date; break }
+              candidateYear += rule.interval
+            }
+            guard let next = candidate else { break }
+            cursor = next
+          } else {
+            guard let next = cal.date(byAdding: .day, value: 1, to: cursor), next > cursor else { break }
+            cursor = next
+          }
         }
       } else if base >= startBound && (includeOutsideEnd || base <= endBound) {
         output += display(event, date: base, locked: locked, viewingZone: viewingZone)
@@ -364,7 +402,7 @@ struct EventFile {
   func read() throws -> [PlanEvent] {
     let data: Data
     do { data = try Data(contentsOf: url) } catch let error as NSError
-      where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError
+      where error.domain == NSCocoaErrorDomain && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code)
     { return [] }
     return try Self.decode(data)
   }
@@ -396,6 +434,23 @@ struct EventFile {
     #else
       try bytes.write(to: url, options: .atomic)
     #endif
+  }
+}
+
+/// Event-only exchange never recreates deleted workspace calendars. Preserve
+/// event content and fall back to the event's saved built-in category.
+enum CalendarEventRecovery {
+  static func remap(_ entries: [PlanEvent], allowedCalendars: Set<UUID>) -> [PlanEvent] {
+    entries.map { event in
+      var copy = event
+      if let id = copy.calendarID, !allowedCalendars.contains(id) { copy.calendarID = nil }
+      return copy
+    }
+  }
+
+  static func newEntries(_ entries: [PlanEvent], existing: [PlanEvent], allowedCalendars: Set<UUID>) -> [PlanEvent] {
+    let existingIDs = Set(existing.map(\.id))
+    return remap(entries.filter { !existingIDs.contains($0.id) }, allowedCalendars: allowedCalendars)
   }
 }
 
@@ -519,7 +574,7 @@ struct CalendarPreferences: Codable, Equatable {
     defaultTimeZoneID.flatMap { CalendarWallTime.validZone($0) == nil ? nil : $0 }
   }
   // Preserve explicit saved records and clicked local timeline slots. A blank timed
-  // draft alone inherits the user's named zone; local Quick Add remains local.
+  // draft inherits the user's named zone; typed Quick Add uses the same default.
   func zoneForNewDraft(seed: PlanEvent?, fromTimelineSlot: Bool, isTemplate: Bool) -> String? {
     if let seed { return seed.timeZoneID }
     return fromTimelineSlot || isTemplate ? nil : availableDefaultTimeZoneID
@@ -574,7 +629,7 @@ struct CalendarWorkspaceFile {
   func read() throws -> CalendarWorkspace {
     let data: Data
     do { data = try Data(contentsOf: url) } catch let error as NSError
-      where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError
+      where error.domain == NSCocoaErrorDomain && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code)
     { return CalendarWorkspace() }
     return try JSONDecoder().decode(CalendarWorkspace.self, from: data).checked()
   }
@@ -608,7 +663,7 @@ enum CalendarExport {
   ) throws -> Data {
     guard Set(events.map(\.id)).count == events.count else { throw Problem("Duplicate event identifier.") }
     let header = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Grapsee//Calendar//EN"]
-    let zones = Dictionary(grouping: events.filter { $0.repeatRule != nil && $0.timeZoneID != nil }) { $0.timeZoneID! }
+    let zones = Dictionary(grouping: events.filter { requiresLocalZone($0) }) { $0.timeZoneID! }
     let definitions = try zones.keys.sorted().flatMap { key -> [String] in
       guard let zone = CalendarWallTime.validZone(key) else { throw Problem("Unsupported time zone.") }
       let earliest = zones[key, default: []].compactMap { Days.date($0.day) }.min() ?? Days.today
@@ -618,6 +673,17 @@ enum CalendarExport {
       try lines(for: $0, includeNotes: includeNotes, includeDetails: includeDetails, exportedAt: exportedAt)
     }
     return Data((header + definitions + components + ["END:VCALENDAR"]).map(fold).joined().utf8)
+  }
+
+  /// A one-off can use UTC only when both resulting UTC dates equal its
+  /// authored date. Otherwise local TZID preserves the supported same-day
+  /// shape for import as well as the actual event instants.
+  fileprivate static func requiresLocalZone(_ event: PlanEvent) -> Bool {
+    guard let key = event.timeZoneID, let zone = CalendarWallTime.validZone(key),
+          let date = Days.date(event.day), let start = event.start, let end = event.end,
+          let actualStart = CalendarWallTime.instant(date, minute: start, in: zone),
+          let actualEnd = CalendarWallTime.instant(date, minute: end, in: zone) else { return false }
+    return event.repeatRule != nil || Days.key(actualStart) != event.day || Days.key(actualEnd) != event.day
   }
 
   private static func lines(for event: PlanEvent, includeNotes: Bool, includeDetails: Bool, exportedAt: Date) throws -> [String] {
@@ -637,7 +703,7 @@ enum CalendarExport {
         let actualStart = CalendarWallTime.instant(date, minute: start, in: zone),
         let actualEnd = CalendarWallTime.instant(date, minute: end, in: zone)
       {
-        if e.repeatRule == nil {
+        if !requiresLocalZone(e) {
           lines += ["DTSTART:" + timestamp.string(from: actualStart), "DTEND:" + timestamp.string(from: actualEnd)]
         } else {
           lines += ["DTSTART;TZID=" + key + ":" + localTime(day, start),
@@ -689,7 +755,7 @@ enum CalendarExport {
     return "RRULE:" + settings.joined(separator: ";")
   }
 
-  private static func zoneDefinition(_ id: String, zone: TimeZone, earliest: Date) -> [String] {
+  fileprivate static func zoneDefinition(_ id: String, zone: TimeZone, earliest: Date) -> [String] {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.calendar = Days.calendar
@@ -762,6 +828,357 @@ enum CalendarExport {
   }
 }
 
+/// Strict import of the local single-day subset. Parsing is pure and atomic:
+/// no destination writes, permissions, account calls, or alarms.
+enum CalendarICSImport {
+  private struct Property {
+    let value: String
+    let parameters: [String: String]
+  }
+  private struct Stamp {
+    let day: Date
+    let minute: Int?
+    let second: Int
+    let zone: String?
+  }
+
+  private static func invalid(_ reason: String) -> Problem { Problem(reason) }
+
+  private static func property(_ line: String) throws -> (String, Property) {
+    guard let colon = line.firstIndex(of: ":") else { throw invalid("Invalid iCalendar line.") }
+    let head = line[..<colon].split(separator: ";", omittingEmptySubsequences: false)
+    guard let name = head.first, !name.isEmpty else { throw invalid("Invalid iCalendar property.") }
+    var parameters: [String: String] = [:]
+    for part in head.dropFirst() {
+      let pieces = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+      guard pieces.count == 2, !pieces[0].isEmpty, !pieces[1].isEmpty else { throw invalid("Invalid calendar parameter.") }
+      let key = pieces[0].uppercased()
+      guard parameters[key] == nil else { throw invalid("Duplicate calendar parameter.") }
+      let raw = String(pieces[1])
+      parameters[key] = raw.hasPrefix("\"") && raw.hasSuffix("\"") ? String(raw.dropFirst().dropLast()) : raw
+    }
+    return (name.uppercased(), Property(value: String(line[line.index(after: colon)...]), parameters: parameters))
+  }
+
+  private static func stamp(_ prop: Property, allowSeconds: Bool = false, exclusiveEnd: Bool = false) throws -> Stamp {
+    let v = prop.value
+    guard prop.parameters.keys.allSatisfy({ ["VALUE", "TZID"].contains($0) }) else { throw invalid("Unsupported date parameter.") }
+    let kind = prop.parameters["VALUE"]
+    let explicitZone = prop.parameters["TZID"]
+    let bytes = Array(v.utf8)
+    func digits(_ range: Range<Int>) -> Int? {
+      guard range.upperBound <= bytes.count, bytes[range].allSatisfy({ (48...57).contains($0) }) else { return nil }
+      return Int(String(decoding: bytes[range], as: UTF8.self))
+    }
+    guard let y = digits(0..<4), let m = digits(4..<6), let d = digits(6..<8) else { throw invalid("Invalid calendar date.") }
+    let dateKey = String(format: "%04d-%02d-%02d", y, m, d)
+    let date = Days.date(dateKey) ?? (exclusiveEnd && v == "21010101"
+      ? Days.date("2100-12-31").flatMap { Days.calendar.date(byAdding: .day, value: 1, to: $0) } : nil)
+    guard let day = date else { throw invalid("Invalid calendar date.") }
+    if bytes.count == 8 {
+      guard explicitZone == nil, kind == nil || kind == "DATE" else { throw invalid("Invalid all-day date.") }
+      return Stamp(day: day, minute: nil, second: 0, zone: nil)
+    }
+    guard kind == nil || kind == "DATE-TIME", bytes.count == 15 || (bytes.count == 16 && bytes.last == 90),
+          bytes[8] == 84,
+          let h = digits(9..<11), let m = digits(11..<13), let sec = digits(13..<15),
+          h < 24, m < 60, sec < 60, allowSeconds || sec == 0 else { throw invalid("Calendar uses whole-minute event times.") }
+    let utc = bytes.count == 16
+    guard !utc || explicitZone == nil else { throw invalid("Conflicting event time zones.") }
+    let zone = utc ? "UTC" : explicitZone
+    if let zone, CalendarWallTime.validZone(zone) == nil { throw invalid("Unsupported event time zone.") }
+    return Stamp(day: day, minute: h * 60 + m, second: sec, zone: zone)
+  }
+
+  private static func unescape(_ value: String) throws -> String {
+    var out = ""; var escaped = false
+    for c in value {
+      if escaped {
+        switch c {
+        case "n", "N": out.append("\n")
+        case "\\", ",", ";": out.append(c)
+        default: throw invalid("Unsupported calendar text escape.")
+        }
+        escaped = false
+      } else if c == "\\" { escaped = true }
+      else { out.append(c) }
+    }
+    guard !escaped else { throw invalid("Incomplete calendar text escape.") }
+    return out
+  }
+
+  /// Match Android's nameUUIDFromBytes with the same namespace prefix.
+  private static func identifier(_ uid: String) -> UUID {
+    if let uuid = UUID(uuidString: uid) { return uuid }
+    var digest = Array(Insecure.MD5.hash(data: Data(("calendar-import:" + uid).utf8)))
+    digest[6] = (digest[6] & 0x0f) | 0x30
+    digest[8] = (digest[8] & 0x3f) | 0x80
+    return UUID(uuid: (digest[0],digest[1],digest[2],digest[3],digest[4],digest[5],digest[6],digest[7],
+                       digest[8],digest[9],digest[10],digest[11],digest[12],digest[13],digest[14],digest[15]))
+  }
+
+  private static func rule(_ value: String, start: Stamp) throws -> EventRepeatRule {
+    var fields: [String: String] = [:]
+    for item in value.split(separator: ";", omittingEmptySubsequences: false) {
+      let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+      guard parts.count == 2, !parts[1].isEmpty, fields[String(parts[0])] == nil else { throw invalid("Invalid repeat rule.") }
+      fields[String(parts[0])] = String(parts[1])
+    }
+    guard fields.keys.allSatisfy({ ["FREQ","INTERVAL","COUNT","UNTIL","BYDAY","WKST"].contains($0) }),
+          fields["WKST"] == nil || fields["WKST"] == "MO",
+          let raw = fields["FREQ"], let frequency = RepeatFrequency(rawValue: raw.lowercased()) else {
+      throw invalid("Unsupported repeat rule.")
+    }
+    var result = EventRepeatRule(frequency: frequency)
+    if let value = fields["INTERVAL"] {
+      guard let n = Int(value) else { throw invalid("Invalid repeat interval.") }; result.interval = n
+    }
+    if let value = fields["COUNT"] {
+      guard let n = Int(value) else { throw invalid("Invalid repeat count.") }; result.count = n
+    }
+    let names = ["SU","MO","TU","WE","TH","FR","SA"]
+    let weekday = Days.calendar.component(.weekday, from: start.day)
+    if frequency == .monthly {
+      // RFC monthly-without-BYDAY defaults to day of month, not ordinal weekday.
+      let ordinal = Days.calendar.component(.weekdayOrdinal, from: start.day)
+      guard fields["BYDAY"] == "\(ordinal)\(names[weekday - 1])" else { throw invalid("Unsupported monthly repeat position.") }
+    } else if let byDay = fields["BYDAY"] {
+      guard frequency == .weekly else { throw invalid("Unsupported repeat weekdays.") }
+      let parts = byDay.split(separator: ",", omittingEmptySubsequences: false)
+      for part in parts {
+        guard let day = names.firstIndex(of: String(part)), result.weekdays.insert(day + 1).inserted else {
+          throw invalid("Invalid repeat weekdays.")
+        }
+      }
+    }
+    if let until = fields["UNTIL"] {
+      let end = try stamp(Property(value: until, parameters: [:]), allowSeconds: true)
+      if start.minute == nil {
+        guard end.minute == nil else { throw invalid("All-day rules require a date ending.") }
+        result.until = Days.key(end.day)
+      } else if let zone = start.zone {
+        // RFC UNTIL is an inclusive instant. Keep the projected civil day when
+        // the authored start is at/before that instant, otherwise exclude that
+        // day. A nonexistent start has no occurrence to include.
+        guard end.zone == "UTC", let minute = end.minute, let startMinute = start.minute,
+              let basis = CalendarWallTime.validZone(zone),
+              let instant = CalendarWallTime.instant(end.day, minute: minute, in: Days.utc),
+              let wall = CalendarWallTime.projection(instant.addingTimeInterval(Double(end.second)), in: basis)
+        else { throw invalid("Unsupported timed repeat ending.") }
+        let cutoff = instant.addingTimeInterval(Double(end.second))
+        let authored = CalendarWallTime.instant(wall.day, minute: startMinute, in: basis)
+        if let authored, authored > cutoff {
+          guard let previous = Days.calendar.date(byAdding: .day, value: -1, to: wall.day) else { throw invalid("Invalid repeat ending.") }
+          result.until = Days.key(previous)
+        } else { result.until = Days.key(wall.day) }
+      } else {
+        guard end.zone == nil, let minute = end.minute, let startMinute = start.minute else {
+          throw invalid("Unsupported floating repeat ending.")
+        }
+        // Floating starts occur on exact whole minutes. UNTIL at or after
+        // that minute includes the day, including an exact start cutoff.
+        if minute < startMinute {
+          guard let previous = Days.calendar.date(byAdding: .day, value: -1, to: end.day) else { throw invalid("Invalid repeat ending.") }
+          result.until = Days.key(previous)
+        } else { result.until = Days.key(end.day) }
+      }
+    }
+    return try result.checked(anchor: start.day)
+  }
+
+  /// Validate finite STANDARD/DAYLIGHT observances against the device's
+  /// recognized IANA zone. Baselines may differ between native exporters.
+  /// Reject incomplete/nonfinite or foreign definitions rather than silently
+  /// reinterpreting event clocks.
+  private static func verifyZone(_ id: String, lines: [String], events: [PlanEvent],
+                                 verificationBudget: inout Int) throws {
+    guard let zone = CalendarWallTime.validZone(id),
+          lines.first == "BEGIN:VTIMEZONE", lines.last == "END:VTIMEZONE",
+          lines.count >= 8, lines[1] == "TZID:" + id else { throw invalid("Invalid time-zone definition.") }
+    let relevant = events.filter { $0.timeZoneID == id && $0.start != nil }
+    guard !relevant.isEmpty else { throw invalid("Unused time-zone definition.") }
+    var first = Date.distantFuture, last = Date.distantPast
+    var local = Calendar(identifier: .gregorian); local.timeZone = zone
+    for event in relevant {
+      guard let day = Days.date(event.day), let start = event.start, let end = event.end,
+            let from = CalendarWallTime.instant(day, minute: start, in: zone),
+            let to = CalendarWallTime.instant(day, minute: end, in: zone) else { throw invalid("Invalid zoned event.") }
+      first = min(first, from)
+      if let rule = event.repeatRule {
+        guard let until = Days.date(rule.until ?? "2100-12-31"),
+              let next = Days.calendar.date(byAdding: .day, value: 1, to: until),
+              let midnight = local.date(from: Days.calendar.dateComponents([.year,.month,.day], from: next)) else {
+          throw invalid("Invalid time-zone verification horizon.")
+        }
+        last = max(last, local.startOfDay(for: midnight))
+      } else { last = max(last, to) }
+    }
+
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX"); format.calendar = Days.calendar
+    format.timeZone = Days.utc; format.dateFormat = "yyyyMMdd'T'HHmmss"; format.isLenient = false
+    func offset(_ line: String, prefix: String) throws -> Int {
+      guard line.hasPrefix(prefix) else { throw invalid("Missing time-zone offset.") }
+      let b = Array(line.dropFirst(prefix.count).utf8)
+      guard (b.count == 5 || b.count == 7), b[0] == 43 || b[0] == 45,
+            b.dropFirst().allSatisfy({ (48...57).contains($0) }) else { throw invalid("Invalid time-zone offset.") }
+      func pair(_ index: Int) -> Int { Int(b[index] - 48) * 10 + Int(b[index + 1] - 48) }
+      let h = pair(1), m = pair(3), sec = b.count == 7 ? pair(5) : 0
+      guard h <= 23, m < 60, sec < 60 else { throw invalid("Invalid time-zone offset.") }
+      return (b[0] == 45 ? -1 : 1) * (h * 3600 + m * 60 + sec)
+    }
+    var observed: [(instant: Date, offset: Int)] = []
+    var actual = Set<Date>()
+    var cursor = 2
+    while cursor < lines.count - 1 {
+      guard cursor + 4 < lines.count - 1 else { throw invalid("Incomplete time-zone observance.") }
+      let kind = lines[cursor]
+      guard kind == "BEGIN:STANDARD" || kind == "BEGIN:DAYLIGHT",
+            lines[cursor + 4] == "END:" + String(kind.dropFirst(6)),
+            lines[cursor + 1].hasPrefix("DTSTART:") else { throw invalid("Unsupported time-zone observance.") }
+      let value = String(lines[cursor + 1].dropFirst(8))
+      guard value.utf8.count == 15, let onset = format.date(from: value), format.string(from: onset) == value,
+            (1895...2102).contains(Days.calendar.component(.year, from: onset)) else {
+        throw invalid("Invalid time-zone observance date.")
+      }
+      let before = try offset(lines[cursor + 2], prefix: "TZOFFSETFROM:")
+      let after = try offset(lines[cursor + 3], prefix: "TZOFFSETTO:")
+      let instant = onset.addingTimeInterval(-Double(before))
+      if let previous = observed.last {
+        guard instant > previous.instant, before != after,
+              zone.secondsFromGMT(for: instant.addingTimeInterval(-1)) == before,
+              zone.secondsFromGMT(for: instant) == after else { throw invalid("Time-zone definition redefines a saved event.") }
+        actual.insert(instant)
+      } else {
+        guard instant <= first, before == after, zone.secondsFromGMT(for: instant) == before else {
+          throw invalid("Unsupported time-zone baseline.")
+        }
+      }
+      observed.append((instant, after)); cursor += 5
+    }
+    guard cursor == lines.count - 1, let baseline = observed.first else { throw invalid("Incomplete time-zone definition.") }
+
+    // Every available platform transition changing the offset must be present.
+    // Use an additional offset continuity sweep: fail closed when the native
+    // transition API omits a non-DST offset change discovered by this check.
+    var step = baseline.instant
+    var transitions = 0
+    while let next = zone.nextDaylightSavingTimeTransition(after: step), next <= last {
+      guard next > step, transitions < 2000 else { throw invalid("Time-zone verification limit exceeded.") }
+      transitions += 1
+      if zone.secondsFromGMT(for: next.addingTimeInterval(-1)) != zone.secondsFromGMT(for: next),
+         !actual.contains(next) { throw invalid("Time-zone definition omits a required transition.") }
+      step = next
+    }
+    var probe = baseline.instant
+    var index = 0
+    while true {
+      guard verificationBudget > 0 else { throw invalid("Time-zone verification limit exceeded.") }
+      verificationBudget -= 1
+      while index + 1 < observed.count && observed[index + 1].instant <= probe { index += 1 }
+      guard zone.secondsFromGMT(for: probe) == observed[index].offset else {
+        throw invalid("Time-zone definition omits an offset change.")
+      }
+      if probe >= last { break }
+      probe = min(probe.addingTimeInterval(86400), last)
+    }
+  }
+
+  static func decode(_ data: Data) throws -> [PlanEvent] {
+    guard data.count <= 2 * 1024 * 1024, let text = String(data: data, encoding: .utf8) else {
+      throw invalid("Choose a UTF-8 .ics file up to 2 MB.")
+    }
+    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+    guard !normalized.contains("\r"), !normalized.contains("\0") else { throw invalid("Invalid calendar line endings.") }
+    var lines: [String] = []
+    for row in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
+      if row.first == " " || row.first == "\t" {
+        guard !lines.isEmpty, lines[lines.count - 1].utf8.count + row.utf8.count <= 65536 else { throw invalid("Invalid folded line.") }
+        lines[lines.count - 1].append(contentsOf: row.dropFirst())
+      } else if !row.isEmpty {
+        guard row.utf8.count <= 65536 else { throw invalid("Calendar line is too large.") }
+        lines.append(String(row))
+      }
+    }
+    guard lines.first == "BEGIN:VCALENDAR", lines.last == "END:VCALENDAR" else { throw invalid("Choose a valid .ics calendar.") }
+    var events: [PlanEvent] = []; var attributes: [String: Property] = [:]
+    var state = "calendar"; var version = false; var defaultZoneHint = false
+    var zoneLines: [String] = []; var definitions: [String: [String]] = [:]
+    for line in lines.dropFirst().dropLast() {
+      if state == "zone" {
+        zoneLines.append(line)
+        if line == "END:VTIMEZONE" {
+          guard zoneLines.count >= 4, zoneLines[1].hasPrefix("TZID:") else { throw invalid("Invalid time-zone definition.") }
+          let zone = String(zoneLines[1].dropFirst(5))
+          guard definitions.updateValue(zoneLines, forKey: zone) == nil else { throw invalid("Duplicate time-zone definition.") }
+          state = "calendar"; zoneLines = []
+        }
+        continue
+      }
+      if state == "calendar" {
+        if line == "BEGIN:VEVENT" { state = "event"; attributes = [:]; continue }
+        if line == "BEGIN:VTIMEZONE" { state = "zone"; zoneLines = [line]; continue }
+        let (name, prop) = try property(line)
+        guard prop.parameters.isEmpty else { throw invalid("Unsupported calendar parameter.") }
+        if name == "VERSION" { guard !version, prop.value == "2.0" else { throw invalid("Unsupported iCalendar version.") }; version = true }
+        else if name == "METHOD" { guard prop.value == "PUBLISH" else { throw invalid("Meeting invitations or updates are not supported.") } }
+        else if name == "CALSCALE" { guard prop.value == "GREGORIAN" else { throw invalid("Unsupported calendar scale.") } }
+        else if name == "X-WR-TIMEZONE" { defaultZoneHint = true }
+        else if !["PRODID", "X-WR-CALNAME", "X-WR-CALDESC"].contains(name) {
+          throw invalid("Unsupported calendar component.")
+        }
+        continue
+      }
+      if line == "END:VEVENT" {
+        func value(_ name: String) -> String? { attributes[name]?.value }
+        guard let uid = value("UID"), !uid.trimmingCharacters(in: .whitespaces).isEmpty, uid.utf8.count <= 1024,
+              let startProp = attributes["DTSTART"] else { throw invalid("An event lacks its identifier or start.") }
+        let start = try stamp(startProp)
+        let end = try attributes["DTEND"].map { try stamp($0, exclusiveEnd: true) }
+        if let minute = start.minute {
+          guard let end, end.day == start.day, end.zone == start.zone,
+                let finish = end.minute, finish > minute else { throw invalid("Only single-day timed events in one time zone are supported.") }
+        } else if let end {
+          guard end.minute == nil, end.day == Days.calendar.date(byAdding: .day, value: 1, to: start.day) else {
+            throw invalid("Multi-day all-day imports are not supported.")
+          }
+        }
+        guard value("STATUS") != "CANCELLED" else { throw invalid("Cancelled events are not supported.") }
+        let title = try unescape(value("SUMMARY") ?? "Untitled event").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        var event = PlanEvent(id: identifier(uid), title: title, day: Days.key(start.day),
+                              start: start.minute, end: end?.minute, notes: try unescape(value("DESCRIPTION") ?? ""))
+        event.location = try value("LOCATION").map(unescape)
+        event.url = value("URL")
+        event.timeZoneID = start.zone
+        event.repeatRule = try value("RRULE").map { try rule($0, start: start) }
+        events.append(try event.checked())
+        guard events.count <= 5000 else { throw invalid("Import at most 5,000 records at once.") }
+        state = "calendar"; continue
+      }
+      let (name, prop) = try property(line)
+      let supported = ["UID","DTSTART","DTEND","SUMMARY","DESCRIPTION","LOCATION","URL","RRULE","DTSTAMP","CREATED","LAST-MODIFIED","SEQUENCE","STATUS","TRANSP","CLASS"]
+      guard supported.contains(name), attributes[name] == nil else {
+        throw invalid("Unsupported event property, alarm, duration, recurrence exception, or duplicate.")
+      }
+      guard ["DTSTART","DTEND"].contains(name) || prop.parameters.isEmpty else { throw invalid("Unsupported event parameter.") }
+      attributes[name] = prop
+    }
+    guard state == "calendar", version, !events.isEmpty, Set(events.map(\.id)).count == events.count else {
+      throw invalid("Invalid or duplicate calendar events.")
+    }
+    if defaultZoneHint && events.contains(where: { $0.start != nil && $0.timeZoneID == nil }) {
+      throw invalid("Calendar-level time zone with floating timed events is unsupported.")
+    }
+    // Never silently substitute a foreign timezone rule. Validate finite
+    // definitions before returning any document records.
+    var verificationBudget = 1_000_000
+    for (zone, definition) in definitions {
+      try verifyZone(zone, lines: definition, events: events, verificationBudget: &verificationBudget)
+    }
+    return events.sorted(by: PlanEvent.ordered)
+  }
+}
+
 struct CalendarConflict: Equatable {
   let event: PlanEvent
   let overlap: Int
@@ -793,10 +1210,10 @@ enum CalendarAvailability {
   // not wall-clock numbers projected into the draft's zone. A floating appointment
   // is interpreted in the viewer's local zone, even when the draft is locked elsewhere.
   private static func busy(_ event: PlanEvent, among saved: [PlanEvent],
-                           floatingZone: TimeZone) -> [TimedOccurrence] {
+                           floatingZone: TimeZone, through: Date? = nil) -> [TimedOccurrence] {
     guard let day = Days.date(event.day),
           let lower = Days.calendar.date(byAdding: .day, value: -2, to: day),
-          let upper = Days.calendar.date(byAdding: .day, value: 2, to: day) else { return [] }
+          let upper = Days.calendar.date(byAdding: .day, value: 2, to: through ?? day) else { return [] }
     var result: [TimedOccurrence] = []
     for saved in saved where saved.id != event.id {
       guard let base = Days.date(saved.day), let zone = zone(saved, floatingZone: floatingZone),
@@ -856,6 +1273,39 @@ enum CalendarAvailability {
     }
   }
 
+  /// Check the anchor and the next 90 civil days of a timed series. A bounded
+  /// comparison is not a guarantee of lifetime availability. Larger collections
+  /// retain the anchor-only check to keep the editor responsive.
+  static func firstConflictDay(_ event: PlanEvent, among saved: [PlanEvent],
+                               today: Date, viewingZone: TimeZone = .current) -> String? {
+    if !conflicts(event, among: saved, viewingZone: viewingZone).isEmpty { return event.day }
+    guard let rule = event.repeatRule, event.start != nil, saved.count <= 100,
+          let anchor = Days.date(event.day), let draftZone = zone(event, floatingZone: viewingZone)
+    else { return nil }
+    let from = max(today, anchor)
+    guard let through = Days.calendar.date(byAdding: .day, value: 89, to: from) else { return nil }
+    // Source dates, not display fragments, determine count and actual overlap.
+    let last = min(through, rule.until.flatMap(Days.date) ?? through)
+    guard last >= from else { return nil }
+    var boundedDraft = event
+    boundedDraft.day = Days.key(from)
+    let occupied = busy(boundedDraft, among: saved, floatingZone: viewingZone, through: last)
+    var cursor = rule.count == nil ? from : anchor, used = 0
+    while cursor <= last && (rule.count.map { used < $0 } ?? true) {
+      if rule.matches(cursor, anchor: anchor) {
+        let span = interval(event, day: cursor, zone: draftZone)
+        if span != nil || event.timeZoneID == nil { used += 1 }
+        if cursor >= from, let span, Days.date(Days.key(cursor)) != nil,
+           occupied.contains(where: { $0.start < span.1 && span.0 < $0.end }) {
+          return Days.key(cursor)
+        }
+      }
+      guard let next = Days.calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor else { break }
+      cursor = next
+    }
+    return nil
+  }
+
   static func nextStart(for event: PlanEvent, among saved: [PlanEvent], atOrAfter minimum: Int,
                         viewingZone: TimeZone = .current) -> Int? {
     guard let start = event.start, let end = event.end, end > start, minimum >= 0,
@@ -881,7 +1331,8 @@ enum LocalQuickAdd {
   private static let labels = ["sun(?:day)?","mon(?:day)?","tue(?:sday)?","wed(?:nesday)?",
                                "thu(?:rsday)?","fri(?:day)?","sat(?:urday)?"]
   static func parse(_ input: String, today: Date, on selectedDate: Date, defaultDuration: Int,
-                    defaultCategory: CalendarCategory, defaultCalendar: UUID? = nil) throws -> PlanEvent {
+                    defaultCategory: CalendarCategory, defaultCalendar: UUID? = nil,
+                    defaultTimeZoneID: String? = nil) throws -> PlanEvent {
     var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, text.utf16.count <= 600 else { throw Problem("Enter a short event description up to 600 characters.") }
     var date = selectedDate
@@ -967,6 +1418,7 @@ enum LocalQuickAdd {
     let title = pieces.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,;–"))
     guard let validDay = Days.date(Days.key(date)) else { throw Problem("Choose a date from 1900 through 2100.") }
     return try PlanEvent(id: UUID(), title: title, day: Days.key(validDay), start: start, end: end, notes: "",
+                         timeZoneID: start == nil ? nil : defaultTimeZoneID,
                          repeatRule: repeatRule, category: category == .general ? nil : category,
                          calendarID: calendar, location: location, url: link).checked()
   }

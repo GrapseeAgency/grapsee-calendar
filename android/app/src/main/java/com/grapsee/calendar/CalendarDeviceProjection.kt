@@ -71,3 +71,13 @@ internal fun projectDeviceOccurrences(events:List<Entry>,from:LocalDate,to:Local
 internal fun eventDeviceStartDay(event:Entry,deviceZone:ZoneId):LocalDate =
     if(event.zoneId!=null && event.start!=null) lockedEventInterval(event,event.day)?.first?.atZone(deviceZone)?.toLocalDate() ?: event.day
     else event.day
+
+/** First later visible occurrence of a saved series, including locked-zone
+ * boundary spillover. Agenda/search keep their bounded detailed window. */
+internal fun firstDeviceOccurrenceAfter(event: Entry, after: LocalDate, deviceZone: ZoneId): List<Entry> {
+    val floor = after.plusDays(1)
+    if (floor > CALENDAR_LAST_DAY) return emptyList()
+    return effectiveEventDates(event, floor.minusDays(if (event.zoneId == null) 0L else 3L), CALENDAR_LAST_DAY)
+        .map { day -> projectDeviceOccurrence(event, day, deviceZone).filter { it.day >= floor && it.day <= CALENDAR_LAST_DAY } }
+        .firstOrNull { it.isNotEmpty() }.orEmpty()
+}

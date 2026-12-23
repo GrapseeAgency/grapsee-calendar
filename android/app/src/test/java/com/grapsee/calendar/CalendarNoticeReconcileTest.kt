@@ -38,7 +38,15 @@ class CalendarNoticeReconcileTest {
         assertTrue(restored(records=listOf(record.copy(delivered=true))).isEmpty())
         assertTrue(restored(records=listOf(record.copy(snoozed=false))).isEmpty())
         assertTrue(restored(at=due.plusSeconds(NOTICE_LATE_SECONDS)).isEmpty())
-        assertTrue(restored(records=listOf(record.copy(due=now.plusSeconds(NOTICE_LATE_SECONDS+1)))).isEmpty())
+        assertTrue(restored(records=listOf(record.copy(due=now.plusSeconds(MAX_SNOOZE_MINUTES*60L+1)))).isEmpty())
+    }
+    @Test fun twoHourSnoozeUsesTheSameBoundAcrossSaveAndRestore() {
+        assertEquals(120, normalizedSnoozeMinutes(120))
+        assertEquals(120, normalizedSnoozeMinutes(200))
+        assertEquals(1, normalizedSnoozeMinutes(0))
+        val deferred = now.plusSeconds(120 * 60L)
+        assertEquals(deferred, restored(records=listOf(record.copy(due=deferred)),
+            config=prefs.copy(snoozeMinutes=120)).single().record.due)
     }
     @Test fun lateButUnexpiredSnoozeCanRecoverAfterRestart(){
         assertEquals(due,restored(at=due.plusSeconds(120)).single().record.due)

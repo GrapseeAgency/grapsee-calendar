@@ -27,6 +27,8 @@ internal fun NoticeRecord.usesCurrentClock(zone: ZoneId): Boolean =
     snoozed || originalZone == null || originalZone == zone
 internal const val NOTICE_CAPACITY = 120
 internal const val NOTICE_LATE_SECONDS = 3600L
+internal const val MAX_SNOOZE_MINUTES = 120
+internal fun normalizedSnoozeMinutes(value: Int): Int = value.coerceIn(1, MAX_SNOOZE_MINUTES)
 
 internal fun noticeMinute(at: Instant, zone: ZoneId): Int = at.atZone(zone).let { it.hour * 60 + it.minute }
 internal fun quietAt(minute: Int, start: Int?, end: Int?): Boolean =
@@ -57,7 +59,7 @@ internal fun restoreNoticeSnoozes(
     if (!prefs.localEnabled) return emptyList()
     val current = events.associateBy { it.id }
     return records.asSequence().filter { it.snoozed && !it.delivered && it.due > it.identity.originalAt &&
-        it.due > now.minusSeconds(NOTICE_LATE_SECONDS) && it.due <= now.plusSeconds(NOTICE_LATE_SECONDS) }
+        it.due > now.minusSeconds(NOTICE_LATE_SECONDS) && it.due <= now.plusSeconds(MAX_SNOOZE_MINUTES * 60L) }
         .mapNotNull { record ->
             val event = current[record.identity.eventId] ?: return@mapNotNull null
             if (event.bucketId in prefs.mutedCalendarIds) return@mapNotNull null

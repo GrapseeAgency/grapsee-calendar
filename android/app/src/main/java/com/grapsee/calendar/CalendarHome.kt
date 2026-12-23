@@ -193,7 +193,7 @@ internal fun CalendarHome(
             val windowEnd = minOf(period.endInclusive, day.plusYears(1))
             val current=projectDeviceOccurrences(visible,period.start,windowEnd,displayZone)
             val following=visible.asSequence().flatMap{source->
-                projectDeviceOccurrence(source,source.day,displayZone).asSequence().filter{it.day>windowEnd && it.day<=period.endInclusive}
+                firstDeviceOccurrenceAfter(source,windowEnd,displayZone).asSequence()
             }.toList()
             (current+following).distinctBy{it.occurrenceKey}.sortedWith(Entry.order)
         } else projectDeviceOccurrences(visible, period.start, period.endInclusive,displayZone)
@@ -434,7 +434,13 @@ internal fun CalendarHome(
                             )
                         }
                     }
+                    val firstLaterDate = groups.keys.firstOrNull { it > day.plusYears(1) }
                     groups.entries.forEachIndexed { index, (date, eventsOnDate) ->
+                        if (mode == CalendarMode.AGENDA && date == firstLaterDate) item(key = "agenda-later-explanation") {
+                            Text("Beyond one year, the next event of each later series is shown.",
+                                Modifier.padding(horizontal = horizontalInset, vertical = 8.dp),
+                                color = colors.secondary, fontSize = 10.5.sp, lineHeight = 15.sp)
+                        }
                         if (mode == CalendarMode.AGENDA) item(key = "agenda-heading-$date") {
                             AgendaHeading(date, day.year, today, eventsOnDate.distinctBy{it.sourceOccurrenceKey}.size, first = index == 0, colors = colors)
                         }

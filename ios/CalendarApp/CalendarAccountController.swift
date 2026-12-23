@@ -126,7 +126,7 @@ struct CalendarAccountWindowReader: UIViewRepresentable {
   @MainActor private final class Browser: CalendarIdentityBrowser {
     func open(_ url: URL, expecting callback: URL) async throws -> URL {
       guard var parts = URLComponents(url: callback, resolvingAgainstBaseURL: false) else { throw IdentityError.callback }
-      parts.queryItems = [URLQueryItem(name: "code", value: "fixture-code"), URLQueryItem(name: "state", value: "fixture-state")]
+      parts.queryItems = [URLQueryItem(name: "code", value: "fixture-code"), URLQueryItem(name: "state", value: "fixture-state"), URLQueryItem(name: "iss", value: "https://id.example.test")]
       guard let result = parts.url else { throw IdentityError.callback }
       return result
     }
@@ -138,7 +138,7 @@ struct CalendarAccountWindowReader: UIViewRepresentable {
       return Data("""
       {"issuer":"https://id.example.test","authorization_endpoint":"https://id.example.test/api/auth/oauth/authorize",
        "token_endpoint":"https://id.example.test/api/auth/oauth/token","jwks_uri":"https://id.example.test/.well-known/jwks.json","revocation_endpoint":"https://id.example.test/api/auth/oauth/revoke",
-       "end_session_endpoint":"https://id.example.test/api/auth/oauth/logout","response_types_supported":["code"],
+       "end_session_endpoint":"https://id.example.test/api/auth/oauth/logout","authorization_response_iss_parameter_supported":true,"grant_types_supported":["authorization_code"],"response_types_supported":["code"],
        "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
        "revocation_endpoint_auth_methods_supported":["none"],"id_token_signing_alg_values_supported":["RS256"],
        "scopes_supported":["openid"]}
@@ -148,7 +148,7 @@ struct CalendarAccountWindowReader: UIViewRepresentable {
       guard url.host == "id.example.test" else { throw IdentityError.configuration }
       if url.path == "/api/auth/oauth/token" {
         guard fields["client_id"] == "fixture-calendar", fields["code_verifier"] == "fixture-verifier" else { throw IdentityError.response }
-        return Data(#"{"access_token":"fictional-access","id_token":"fictional-id","token_type":"Bearer","scope":"openid"}"#.utf8)
+        return Data(#"{"access_token":"fictional-access","id_token":"fictional-id","token_type":"Bearer","expires_in":1200,"scope":"openid"}"#.utf8)
       }
       guard url.path == "/api/auth/oauth/revoke", fields["token"] == "fictional-access" else { throw IdentityError.revocation }
       return Data()

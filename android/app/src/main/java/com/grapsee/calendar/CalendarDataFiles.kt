@@ -22,6 +22,7 @@ internal fun InputStream.readCalendarFile(): String {
     while (true) {
         val n = read(buffer)
         if (n < 0) break
+        require(n > 0) { "Could not read the selected document." }
         require(output.size()+n<=DATA_LIMIT) { "Choose an iCalendar file under 4 MB." }
         output.write(buffer,0,n)
     }
@@ -82,19 +83,21 @@ internal fun makeCalendarFile(saved:List<Entry>, selection:CalendarDataSelection
     else CalendarExport.calendar(chosen,selection.includeNotes,selection.includeDetails)
 }
 
-private data class IcsStamp(val date:LocalDate,val minute:Int?,val zone:String?)
-private fun icsTimestamp(value:String,params:Map<String,String>):IcsStamp {
+private data class IcsStamp(val date:LocalDate,val minute:Int?,val zone:String?,val second:Int=0)
+private fun icsTimestamp(value:String,params:Map<String,String>,allowSeconds:Boolean=false):IcsStamp {
+    require(params.keys.all { it in setOf("VALUE","TZID") }) { "Unsupported calendar date parameter." }
     if(params["VALUE"]=="DATE"||value.length==8) {
-        require(value.matches(Regex("[0-9]{8}")) && params["TZID"]==null){"Invalid all-day date."}
+        require(value.matches(Regex("[0-9]{8}")) && params["TZID"]==null && (params["VALUE"]==null||params["VALUE"]=="DATE")){"Invalid all-day date."}
         return IcsStamp(LocalDate.parse(value,dayFormat),null,null)
     }
     val utc=value.endsWith("Z")
     require(!utc||params["TZID"]==null){"An event has conflicting time zones."}
+    require(params["VALUE"]==null||params["VALUE"]=="DATE-TIME") { "Unsupported calendar date type." }
     val whenLocal=LocalDateTime.parse(value.removeSuffix("Z"),timeFormat)
-    require(whenLocal.second==0){"Calendar imports use whole-minute event times."}
+    require(allowSeconds||whenLocal.second==0){"Calendar imports use whole-minute event times."}
     val zone=if(utc)"UTC" else params["TZID"]
     zone?.let(::calendarZone)
-    return IcsStamp(whenLocal.toLocalDate(),whenLocal.hour*60+whenLocal.minute,zone)
+    return IcsStamp(whenLocal.toLocalDate(),whenLocal.hour*60+whenLocal.minute,zone,whenLocal.second)
 }
 private fun unescapeCalendar(value:String):String = buildString {
     var i=0
@@ -129,17 +132,29 @@ private fun icsRepeat(raw:String, start:IcsStamp):CalendarRepeat {
         else -> throw IllegalArgumentException("Unsupported repeat weekday selection.")
     }
     val until=values["UNTIL"]?.let {
-        val u=icsTimestamp(it,emptyMap())
-        if(it.endsWith("Z") && u.minute!=null && start.zone!=null) {
-            u.date.atTime(u.minute/60,u.minute%60).toInstant(ZoneOffset.UTC)
-                .atZone(calendarZone(start.zone)).toLocalDate()
-        } else u.date
+        val u=icsTimestamp(it,emptyMap(),allowSeconds=true)
+        require((u.minute == null) == (start.minute == null)) {
+            "Repeat end must use the same date or date-time type as the start."
+        }
+        if (start.minute == null) u.date
+        else if (start.zone != null) {
+            require(u.zone == "UTC") { "A locked repeat must have a UTC end time." }
+            val zone = calendarZone(start.zone)
+            val cutoff = wallTime(u.date, requireNotNull(u.minute)).toInstant(ZoneOffset.UTC).plusSeconds(u.second.toLong())
+            val localDate = cutoff.atZone(zone).toLocalDate()
+            val occurrence = lockedWallInstant(localDate, start.minute, zone)
+            if (occurrence != null && occurrence > cutoff) localDate.minusDays(1) else localDate
+        } else {
+            require(u.zone == null) { "A floating repeat must have a local end time." }
+            if (requireNotNull(u.minute) < start.minute) u.date.minusDays(1) else u.date
+        }
     }
     return CalendarRepeat(unit,values["INTERVAL"]?.toInt()?:1,days,until,values["COUNT"]?.toInt()).validate(start.date)
 }
 
 /** Imports the supported local, single-day subset. An unsupported event rejects the file before writes. */
 internal fun importCalendarIcs(raw:String):List<Entry> {
+    require('\u0000' !in raw && raw.length<=DATA_LIMIT) { "Invalid or oversized calendar text." }
     val lines=mutableListOf<String>()
     raw.lineSequence().forEach { row ->
         if(row.startsWith(" ")||row.startsWith("\t")){
@@ -148,6 +163,10 @@ internal fun importCalendarIcs(raw:String):List<Entry> {
         } else if(row.isNotBlank()) lines+=row.trimEnd('\r')
     }
     require(lines.firstOrNull()=="BEGIN:VCALENDAR" && lines.lastOrNull()=="END:VCALENDAR"){"Choose a valid .ics calendar."}
+    val zoneDefinitions=linkedMapOf<String,List<String>>()
+    val zoneLines=mutableListOf<String>()
+    var version=false
+    var defaultZoneHint=false
     val result=mutableListOf<Entry>()
     val stack=ArrayDeque<String>()
     var attrs=mutableMapOf<String,Pair<String,Map<String,String>>>()
@@ -157,7 +176,9 @@ internal fun importCalendarIcs(raw:String):List<Entry> {
         require(uid.length<=1024)
         val date=requireNotNull(attrs["DTSTART"]){"An event has no start date."}.let{icsTimestamp(it.first,it.second)}
         val end=attrs["DTEND"]?.let{icsTimestamp(it.first,it.second)}
-        require(value("DURATION")==null||end!=null){"Import needs an explicit start and end time."}
+        require(value("STATUS")!="CANCELLED") { "Cancelled events cannot be imported as active events." }
+        require(value("TRANSP")==null||value("TRANSP")=="OPAQUE") { "Calendar does not yet represent transparent events." }
+        require(value("DURATION")==null){"Import needs an explicit start and end time."}
         require(listOf("EXDATE","RDATE","RECURRENCE-ID").all{value(it)==null}){"This file contains recurrence exceptions that Calendar cannot import safely."}
         if(date.minute==null) require(end==null||end.minute==null&&end.date==date.date.plusDays(1)){"Multi-day all-day imports are not supported."}
         else require(end!=null&&end.date==date.date&&end.zone==date.zone&&end.minute!=null&&end.minute>date.minute){"Only timed entries ending on the same day and in the same zone can be imported."}
@@ -170,26 +191,143 @@ internal fun importCalendarIcs(raw:String):List<Entry> {
         require(result.size<=EVENT_LIMIT){"Import is limited to $EVENT_LIMIT entries."}
     }
     lines.forEach { line ->
-        val split=line.indexOf(':')
-        require(split>0){"Invalid iCalendar line."}
-        val lhs=line.substring(0,split).split(';'); val name=lhs[0].uppercase(Locale.ROOT)
-        val value=line.substring(split+1)
-        when(name) {
-            "BEGIN"-> { stack.addLast(value); if(value=="VEVENT"){ require(stack.size==2); attrs=mutableMapOf() } }
-            "END"-> { require(stack.lastOrNull()==value){"Calendar component is not closed correctly."}
-                if(value=="VEVENT")record()
-                stack.removeLast() }
-            else->if(stack.lastOrNull()=="VEVENT" && name in setOf("UID","DTSTART","DTEND","DURATION","SUMMARY","DESCRIPTION","LOCATION","URL","RRULE","EXDATE","RDATE","RECURRENCE-ID")){
-                val params=lhs.drop(1).associate {
-                    val p=it.split('=',limit=2);require(p.size==2){"Invalid calendar parameter."};p[0].uppercase(Locale.ROOT) to p[1].removeSurrounding("\"")
+        if(stack.lastOrNull()=="VTIMEZONE") {
+            zoneLines+=line
+            if(line=="END:VTIMEZONE") {
+                require(zoneLines.size>=4 && zoneLines[1].startsWith("TZID:")) { "Invalid time-zone definition." }
+                val zone=zoneLines[1].removePrefix("TZID:")
+                require(zoneDefinitions.put(zone,zoneLines.toList())==null) { "Duplicate time-zone definition." }
+                zoneLines.clear()
+                stack.removeLast()
+            }
+        } else {
+            val split=line.indexOf(':')
+            require(split>0){"Invalid iCalendar line."}
+            val lhs=line.substring(0,split).split(';')
+            val name=lhs[0].uppercase(Locale.ROOT)
+            val value=line.substring(split+1)
+            when(name) {
+                "BEGIN"-> {
+                    require(lhs.size==1)
+                    when(value) {
+                        "VCALENDAR" -> require(stack.isEmpty())
+                        "VEVENT" -> {require(stack.toList()==listOf("VCALENDAR"));attrs=mutableMapOf()}
+                        "VTIMEZONE" -> {require(stack.toList()==listOf("VCALENDAR"));zoneLines+=line}
+                        else -> throw IllegalArgumentException("Unsupported calendar component or alarm.")
+                    }
+                    stack.addLast(value)
                 }
-                require(attrs.put(name,value to params)==null){"Duplicate supported property in an imported event."}
+                "END"-> {
+                    require(lhs.size==1 && stack.lastOrNull()==value){"Calendar component is not closed correctly."}
+                    if(value=="VEVENT")record()
+                    stack.removeLast()
+                }
+                else->when(stack.lastOrNull()) {
+                    "VCALENDAR" -> {
+                        require(lhs.size==1) { "Unsupported calendar parameter." }
+                        when(name) {
+                            "VERSION" -> {require(!version && value=="2.0") { "Unsupported iCalendar version." };version=true}
+                            "METHOD" -> require(value=="PUBLISH") { "Calendar invitations and updates are not supported." }
+                            "CALSCALE" -> require(value=="GREGORIAN") { "Unsupported calendar scale." }
+                            "X-WR-TIMEZONE" -> defaultZoneHint=true
+                            "PRODID","X-WR-CALNAME","X-WR-CALDESC" -> Unit
+                            else -> throw IllegalArgumentException("Unsupported calendar property.")
+                        }
+                    }
+                    "VEVENT" -> {
+                        require(name in setOf("UID","DTSTART","DTEND","DURATION","SUMMARY","DESCRIPTION","LOCATION","URL","RRULE",
+                            "EXDATE","RDATE","RECURRENCE-ID","DTSTAMP","CREATED","LAST-MODIFIED","SEQUENCE","STATUS","TRANSP","CLASS")) {
+                            "Unsupported event property or recurrence exception."
+                        }
+                        val params=linkedMapOf<String,String>()
+                        lhs.drop(1).forEach {
+                            val pair=it.split('=',limit=2)
+                            require(pair.size==2 && pair[0].isNotEmpty() && pair[1].isNotEmpty()) { "Invalid calendar parameter." }
+                            require(params.put(pair[0].uppercase(Locale.ROOT),pair[1].removeSurrounding("\""))==null) { "Duplicate calendar parameter." }
+                        }
+                        require(name in setOf("DTSTART","DTEND")||params.isEmpty()) { "Unsupported event parameter." }
+                        require(attrs.put(name,value to params)==null) { "Duplicate event property." }
+                    }
+                    else -> throw IllegalArgumentException("Calendar property is outside a supported component.")
+                }
             }
         }
     }
+    require(version) { "Missing iCalendar version." }
+    require(!defaultZoneHint || result.none { it.start!=null && it.zoneId==null }) {
+        "A calendar-level time zone with floating events is not supported."
+    }
+    zoneDefinitions.forEach { (zone,definition) -> verifyImportedZone(zone,definition,result) }
     require(stack.isEmpty() && result.isNotEmpty()){"No supported events were found."}
     require(result.map{it.id}.toSet().size==result.size){"The file contains repeated event identifiers or recurrence exceptions."}
     return result.sortedWith(Entry.order)
+}
+
+/** Finite observances from both Grapsee native exporters may have different
+ * baseline dates. Check their actual transitions rather than accepting a
+ * third-party definition that silently redefines an IANA zone. */
+private fun verifyImportedZone(id:String,lines:List<String>,events:List<Entry>) {
+    val zone=calendarZone(id)
+    val relevant=events.filter { it.zoneId==id && it.start!=null }
+    require(relevant.isNotEmpty()) { "Unused time-zone definition." }
+    val first=relevant.minOf { requireNotNull(lockedEventInterval(it)).first }
+    val last=relevant.maxOf { event ->
+        if(event.repeat==null) requireNotNull(lockedEventInterval(event)).second
+        else (event.repeat.until?:CALENDAR_LAST_DAY).plusDays(1).atStartOfDay(zone).toInstant()
+    }
+    val rules=zone.rules
+    val actual=mutableSetOf<Instant>()
+    var baseline:Instant?=null
+    var previous:Instant?=null
+    var offset=2
+    while(offset<lines.lastIndex) {
+        require(offset+4<lines.lastIndex) { "Incomplete time-zone observance." }
+        val kind=lines[offset].removePrefix("BEGIN:")
+        require(kind in setOf("STANDARD","DAYLIGHT") && lines[offset]=="BEGIN:$kind" &&
+            lines[offset+1].startsWith("DTSTART:") && lines[offset+2].startsWith("TZOFFSETFROM:") &&
+            lines[offset+3].startsWith("TZOFFSETTO:") && lines[offset+4]=="END:$kind") { "Unsupported time-zone observance." }
+        val from=ZoneOffset.of(lines[offset+2].removePrefix("TZOFFSETFROM:"))
+        val to=ZoneOffset.of(lines[offset+3].removePrefix("TZOFFSETTO:"))
+        val instant=LocalDateTime.parse(lines[offset+1].removePrefix("DTSTART:"),timeFormat).toInstant(from)
+        require(previous?.let { instant>it }!=false) { "Unordered time-zone definition." }
+        if(baseline==null) {
+            require(from==to && rules.getOffset(instant)==from && instant<=first) { "Unsupported time-zone baseline." }
+            baseline=instant
+        } else {
+            require(from!=to && rules.getOffset(instant.minusNanos(1))==from && rules.getOffset(instant)==to) {
+                "Time-zone definition changes the meaning of a saved event."
+            }
+            actual+=instant
+        }
+        previous=instant
+        offset+=5
+    }
+    require(offset==lines.lastIndex && baseline!=null) { "Incomplete time-zone definition." }
+    var transition=rules.nextTransition(requireNotNull(baseline))
+    while(transition!=null && transition.instant<=last) {
+        require(transition.instant in actual) { "Time-zone definition is missing a required transition." }
+        transition=rules.nextTransition(transition.instant)
+    }
+}
+
+/** Private snapshots use the same strict UTF-8 decoding as external files,
+ * without the independently bounded, untrusted-document import size limit. */
+internal fun InputStream.readPrivateCalendarBackup(): String =
+    java.io.InputStreamReader(this, Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)).use { it.readText() }
+
+/** Verify committed private bytes without imposing the 4 MiB untrusted document limit. */
+internal fun InputStream.matchesCalendarBackupBytes(expected: ByteArray): Boolean {
+    val buffer = ByteArray(8192)
+    var offset = 0
+    while (offset < expected.size) {
+        val count = read(buffer, 0, minOf(buffer.size, expected.size - offset))
+        if (count <= 0) return false
+        for (index in 0 until count) if (buffer[index] != expected[offset + index]) return false
+        offset += count
+    }
+    return read() == -1
 }
 
 /** Event-only backups, scoped to the same app-private directory as this workspace. */
@@ -207,7 +345,6 @@ internal class CalendarLocalBackups(private val directory:File) {
     }
     @Synchronized fun save(events:List<Entry>): CalendarBackupPoint {
         val payload=Codec.encode(events).encodeToByteArray()
-        require(payload.size<=DATA_LIMIT){"Calendar data is too large for a local snapshot."}
         require(directory.isDirectory||directory.mkdirs()){"Could not create private backup storage."}
         val id=LocalDateTime.now().format(dateTime)+"-"+UUID.randomUUID().toString().take(8)+".json"
         val file=AtomicFile(File(directory,id))
@@ -215,7 +352,7 @@ internal class CalendarLocalBackups(private val directory:File) {
         try {writer.write(payload);file.finishWrite(writer)} catch(e:Exception){file.failWrite(writer);throw e}
         // AtomicFile.finishWrite can log filesystem errors without throwing. A
         // safety snapshot is only successful if the committed payload is readable.
-        require(file.openRead().use { it.readCalendarFile() }.encodeToByteArray().contentEquals(payload)) {
+        require(file.openRead().use { it.matchesCalendarBackupBytes(payload) }) {
             "Could not verify the private backup."
         }
         val existing = files()
@@ -226,7 +363,7 @@ internal class CalendarLocalBackups(private val directory:File) {
     }
     @Synchronized fun restore(point:CalendarBackupPoint):List<Entry> {
         require(key.matches(point.key)){"Invalid backup selection."}
-        return AtomicFile(File(directory,point.key)).openRead().use{Codec.decode(it.readCalendarFile())}
+        return AtomicFile(File(directory,point.key)).openRead().use{Codec.decode(it.readPrivateCalendarBackup())}
     }
     @Synchronized fun ensureToday(events:List<Entry>) {
         val prefix=LocalDate.now().format(dayFormat)

@@ -359,6 +359,10 @@ internal fun CalendarSearchScreen(
                     bottom=if (veryShort) 12.dp else 62.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 if (compact) item(key="filters") { filters(0.dp) }
+                item(key="search-coverage") {
+                    Text("Includes occurrences within one year either side of today, distant series starts and the next later occurrence.",
+                        color=palette.muted,fontSize=11.sp,lineHeight=15.sp)
+                }
                 if (upcoming.isNotEmpty()) {
                     item { FindSectionLabel("UPCOMING MATCHES (${upcoming.size})",palette,Modifier.padding(top=2.dp)) }
                     items(upcoming, key={it.occurrenceKey}) { event ->

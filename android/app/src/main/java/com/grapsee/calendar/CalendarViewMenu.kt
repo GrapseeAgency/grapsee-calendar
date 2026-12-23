@@ -66,7 +66,7 @@ internal fun CalendarViewMenu(
                     TactileOption(item.title,
                         item.detail + if (smallText) " • Ctrl+${index + 1}" else "",
                         glyph = item.glyph, cue = if (active) TactileCue.Check else TactileCue.None,
-                        selected = active, modifier = Modifier.testTag("calendar-menu-${item.mode.name}")) {
+                        selected = active, radioChoice = true, modifier = Modifier.testTag("calendar-menu-${item.mode.name}")) {
                         onMode(item.mode)
                     }
                 }

@@ -509,7 +509,7 @@ internal fun CalendarEventForm(
                 dateText=newDate.toString()
                 start=a;end=b;allDay=all
                 issue=null;sheet=null
-            })
+            }, draftZoneId = zone)
         "zone" -> CalendarTimeZonePanel(zone,onClose={sheet=null},onDone={ chosen -> zone=chosen;issue=null;sheet=null })
         "repeat" -> CalendarRepeatPanel(day,repeatRule,onClose={sheet=null},onDone={ chosen ->
             repeatText=encodeEditorRepeat(chosen);issue=null;sheet=null

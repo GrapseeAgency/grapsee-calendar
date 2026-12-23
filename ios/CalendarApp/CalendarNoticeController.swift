@@ -25,8 +25,14 @@ enum CalendarNoticeAuthorization: String {
   private let center = UNUserNotificationCenter.current()
 
   func authorization() async -> CalendarNoticeAuthorization {
-    switch await center.notificationSettings().authorizationStatus {
-    case .authorized, .provisional, .ephemeral: return .authorized
+    let settings = await center.notificationSettings()
+    switch settings.authorizationStatus {
+    case .authorized, .provisional, .ephemeral:
+      // Permission can stay granted while every notification display channel
+      // is disabled in Settings. Do not claim a usable reminder channel then.
+      if settings.alertSetting == .disabled && settings.lockScreenSetting == .disabled
+        && settings.notificationCenterSetting == .disabled { return .denied }
+      return .authorized
     case .denied: return .denied
     case .notDetermined: return .notDetermined
     @unknown default: return .denied
@@ -184,7 +190,7 @@ private struct CalendarNoticeDiskEnvelope: Codable {
   func read() throws -> CalendarNoticeDiskEnvelope {
     let bytes: Data
     do { bytes = try Data(contentsOf: url) }
-    catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+    catch let error as NSError where error.domain == NSCocoaErrorDomain && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code) {
       return CalendarNoticeDiskEnvelope()
     }
     let result = try JSONDecoder().decode(CalendarNoticeDiskEnvelope.self, from: bytes)
@@ -282,7 +288,8 @@ private struct CalendarNoticeDiskEnvelope: Codable {
     if latest == nil || latest?.available == false {
       do {
         let workspace = try CalendarWorkspaceFile(url: folder.appendingPathComponent("workspace-v1.json")).read()
-        let events = try EventFile(url: folder.appendingPathComponent("events-v1.json")).read()
+        let saved = try EventFile(url: folder.appendingPathComponent("events-v1.json")).read()
+        let events = CalendarEventRecovery.remap(saved, allowedCalendars: Set(workspace.calendars.map(\.id)))
         submit(events, prefs: workspace.preferences.localNotices ?? CalendarLocalNoticePreferences(), zone: .current)
       } catch {
         submit([], prefs: CalendarLocalNoticePreferences(), zone: .current, available: false)

@@ -179,3 +179,34 @@ fun occurrencesBetween(events: List<Entry>, from: LocalDate, to: LocalDate): Lis
         }
     }.sortedWith(Entry.order).toList()
 }
+
+
+/** Next quarter-hour opening in the draft's actual zone. Compare occupied
+ * instants (including recurring locked events on neighbouring civil dates).
+ * Floating/all-day commitments use the device zone, and invalid DST-gap
+ * candidates are never presented as openings. */
+internal fun calendarNextTimedOpening(
+    events: List<Entry>, day: LocalDate, after: Int, duration: Int,
+    editingId: String?, draftZoneId: String?, deviceZone: ZoneId,
+): Int? {
+    if (day !in CALENDAR_FIRST_DAY..CALENDAR_LAST_DAY || after !in 0..1439 || duration !in 1..1439) return null
+    val draftZone = draftZoneId?.let(::calendarZone) ?: deviceZone
+    val occupied = occurrencesBetween(
+        events.filterNot { it.id == editingId },
+        maxOf(CALENDAR_FIRST_DAY, day.minusDays(3)), minOf(CALENDAR_LAST_DAY, day.plusDays(3)),
+    ).mapNotNull { event ->
+        if (event.start == null || event.end == null) {
+            event.day.atStartOfDay(deviceZone).toInstant() to event.day.plusDays(1).atStartOfDay(deviceZone).toInstant()
+        } else if (event.zoneId != null) lockedEventInterval(event)
+        else {
+            wallTime(event.day, event.start).atZone(deviceZone).toInstant() to
+                wallTime(event.day, event.end).atZone(deviceZone).toInstant()
+        }
+    }.filter { (from, to) -> from < to }
+    for (minute in ((after / 15 + 1) * 15)..(1439 - duration) step 15) {
+        val from = lockedWallInstant(day, minute, draftZone) ?: continue
+        val to = lockedWallInstant(day, minute + duration, draftZone) ?: continue
+        if (from < to && occupied.none { (a,b) -> from < b && a < to }) return minute
+    }
+    return null
+}

@@ -200,7 +200,7 @@ internal object CalendarWorkspaceCodec {
         require(state.links.recentVenues.size<=30 && state.links.recentVenues.all{it.isNotBlank()&&it.length<=240})
         val notice = state.notice
         require(listOfNotNull(notice.firstLead, notice.secondLead).all { it in 0..10080 })
-        require(notice.allDayMinute in 0..1439 && notice.snoozeMinutes in 1..120)
+        require(notice.allDayMinute in 0..1439 && notice.snoozeMinutes in 1..MAX_SNOOZE_MINUTES)
         require(notice.travelLead == null || notice.travelLead in 1..1440)
         require(notice.digestMinute == null || notice.digestMinute in 0..1439)
         require((notice.quietStart == null) == (notice.quietEnd == null))

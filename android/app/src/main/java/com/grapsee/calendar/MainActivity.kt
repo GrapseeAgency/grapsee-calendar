@@ -29,6 +29,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
 import java.io.IOException
@@ -259,7 +262,17 @@ private fun CalendarScreen(
             .onFailure { error = "Could not open your calendar. Your saved file has not been replaced." }
     }
 
-    LaunchedEffect(allowNotices, ready, committedNotice, data) {
+    var platformDelivery by remember { mutableStateOf(allowNotices && noticePermissionGranted(ctx)) }
+    DisposableEffect(ctx, allowNotices) {
+        val lifecycle = (ctx as? LifecycleOwner)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME)
+                platformDelivery = allowNotices && noticePermissionGranted(ctx)
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    LaunchedEffect(allowNotices, ready, committedNotice, data, platformDelivery) {
         val notice=committedNotice
         if(allowNotices && ready && notice!=null) withContext(Dispatchers.IO) {
             noticeWrites.withLock {
@@ -283,7 +296,8 @@ private fun CalendarScreen(
         val to=today.plusYears(1)
         val near=projectDeviceOccurrences(data,from,to,displayZone)
         val remote=data.flatMap { projectDeviceOccurrence(it,it.day,displayZone) }.filter { it.day !in from..to }
-        (near+remote).distinctBy{it.occurrenceKey}
+        val later=data.flatMap { firstDeviceOccurrenceAfter(it,to,displayZone) }
+        (near+remote+later).distinctBy{it.occurrenceKey}
     } }
 
     fun showDetail(event: Entry) {
@@ -293,7 +307,7 @@ private fun CalendarScreen(
         push("detail")
     }
     fun newDraft(target: LocalDate, minute: Int? = null, title: String = "", copy: Entry? = null): Boolean {
-        if (!ready || busy || protectOpenDraft()) return false
+        if (!ready || busy || protectOpenDraft() || target !in CALENDAR_FIRST_DAY..CALENDAR_LAST_DAY) return false
         stateHolder.removeState("editor")
         editorId = null
         quickSeedWire=null
@@ -482,7 +496,7 @@ private fun CalendarScreen(
                 // The safety copy must succeed before replacing current saved events.
                 if(before.isNotEmpty())store.backups.save(before)
                 store.save(keep)
-                keep to store.backups.list()
+                keep to runCatching { store.backups.list() }.getOrDefault(emptyList())
             }}
             busy=false
             r.onSuccess { pair -> data=pair.first;backupPoints=pair.second
@@ -514,7 +528,7 @@ private fun CalendarScreen(
                 when (current) {
                     "home" -> CalendarHome(
                         day = day, today = today, entries = data, ready = ready, busy = busy,
-                        onChooseDay = { dayKey = it.toString() },
+                        onChooseDay = { if (it in CALENDAR_FIRST_DAY..CALENDAR_LAST_DAY) dayKey = it.toString() },
                         onToday = { today = initialDate(); nowMinute = clockMinute(); dayKey = today.toString() },
                         onNew = { newDraft(day) },
                         onOpen = ::showDetail,

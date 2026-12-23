@@ -61,6 +61,8 @@ struct IdentityMetadata: Decodable {
   let jwks_uri: URL
   let revocation_endpoint: URL
   let end_session_endpoint: URL
+  let authorization_response_iss_parameter_supported: Bool
+  let grant_types_supported: [String]
   let response_types_supported: [String]
   let code_challenge_methods_supported: [String]
   let token_endpoint_auth_methods_supported: [String]
@@ -76,6 +78,7 @@ struct IdentityMetadata: Decodable {
           token_endpoint.absoluteString == config.oauthEndpoint("token").absoluteString,
           revocation_endpoint.absoluteString == config.oauthEndpoint("revoke").absoluteString,
           end_session_endpoint.absoluteString == config.oauthEndpoint("logout").absoluteString,
+          authorization_response_iss_parameter_supported, grant_types_supported.contains("authorization_code"),
           response_types_supported.contains("code"), code_challenge_methods_supported.contains("S256"),
           token_endpoint_auth_methods_supported.contains("none"),
           revocation_endpoint_auth_methods_supported.contains("none"), scopes_supported.contains("openid"),
@@ -119,6 +122,7 @@ struct TokenResponse: Decodable {
   let token_type: String
   let id_token: String
   let scope: String?
+  let expires_in: Int
   let refresh_token: String?
 }
 
@@ -187,6 +191,7 @@ protocol CalendarIDTokenClaimsReader {
     guard try record() == nil else { throw IdentityError.busy }
     let provider = try await metadata()
     let proof = try proof()
+    let began = now()
     let url = try Self.query(provider.authorization_endpoint, [
       "client_id": registration.clientID, "redirect_uri": registration.callback.absoluteString,
       "response_type": "code", "scope": "openid", "state": proof.state, "nonce": proof.nonce,
@@ -194,12 +199,15 @@ protocol CalendarIDTokenClaimsReader {
     ])
     let callback = try await browser.open(url, expecting: registration.callback)
     let parameters = try Self.callback(callback, expected: registration.callback, state: proof.state)
-    guard let code = parameters["code"], !code.isEmpty, code.utf8.count <= 4096,
-          parameters["id_token"] == nil, parameters["access_token"] == nil,
-          parameters["iss"] == nil || parameters["iss"] == registration.issuer.absoluteString
+    guard let code = parameters["code"], (8...1024).contains(code.utf8.count),
+          code.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45, 46, 95, 126].contains($0) }),
+          Set(parameters.keys) == ["code", "state", "iss"],
+          parameters["iss"] == registration.issuer.absoluteString,
+          now().timeIntervalSince(began) >= 0, now().timeIntervalSince(began) < 600
     else { throw IdentityError.callback }
 
     try Task.checkCancellation()
+    let exchangeStarted = now()
     let data = try await transport.post(provider.token_endpoint, fields: [
       "grant_type": "authorization_code", "client_id": registration.clientID,
       "redirect_uri": registration.callback.absoluteString, "code": code, "code_verifier": proof.verifier,
@@ -209,7 +217,7 @@ protocol CalendarIDTokenClaimsReader {
     // Reject malformed/over-scoped/unverified responses without sending or persisting their tokens.
     guard response.refresh_token == nil else { throw IdentityError.response }
     let jwks = try await transport.get(provider.jwks_uri)
-    let label = try validate(response, provider: provider, nonce: proof.nonce, jwks: jwks)
+    let label = try validate(response, provider: provider, nonce: proof.nonce, jwks: jwks, began: began, exchangeStarted: exchangeStarted)
     do {
       try Task.checkCancellation()
       let fresh = RevocableCalendarIdentity(label: label, accessToken: response.access_token,
@@ -273,26 +281,29 @@ protocol CalendarIDTokenClaimsReader {
     if let logoutError { throw logoutError }
   }
 
-  private func validate(_ response: TokenResponse, provider: IdentityMetadata, nonce: String, jwks: Data) throws -> CalendarIdentityLabel {
+  private func validate(_ response: TokenResponse, provider: IdentityMetadata, nonce: String, jwks: Data, began: Date, exchangeStarted: Date) throws -> CalendarIdentityLabel {
     let granted = Set((response.scope ?? "openid").split(separator: " ").map(String.init))
     guard response.token_type.lowercased() == "bearer", !response.access_token.isEmpty,
-          response.access_token.utf8.count <= 8192, !response.id_token.isEmpty,
+          response.access_token.utf8.count <= 8192, response.access_token.utf8.allSatisfy({ (33...126).contains($0) }),
+          (1...86400).contains(response.expires_in), !response.id_token.isEmpty,
           response.id_token.utf8.count <= 32768, granted == ["openid"]
     else { throw IdentityError.response }
     // TLS alone does not satisfy this app's identity acceptance policy: authenticate the
     // exact compact JWS and access-token binding before validating any identity claims.
     let claims = try claimsReader.read(response.id_token, jwks: jwks, accessToken: response.access_token)
     let current = now()
-    guard claims.issuer == registration.issuer.absoluteString,
+    let bearerExpiry = exchangeStarted.addingTimeInterval(TimeInterval(response.expires_in))
+    guard current >= began, current.timeIntervalSince(began) < 600, bearerExpiry > current,
+          claims.issuer == registration.issuer.absoluteString,
           claims.audience == [registration.clientID],
           claims.authorizedParty == nil || claims.authorizedParty == registration.clientID,
-          claims.nonce == nonce, !claims.subject.isEmpty, claims.subject.utf8.count <= 255,
+          claims.nonce == nonce, !claims.subject.isEmpty, claims.subject.utf8.count <= 255, claims.subject.utf8.allSatisfy({ (33...126).contains($0) }),
           claims.expires > current, claims.issued <= current.addingTimeInterval(60),
-          claims.issued >= current.addingTimeInterval(-600), claims.expires > claims.issued,
+          claims.issued >= began.addingTimeInterval(-60), claims.expires > claims.issued,
           claims.algorithm == registration.signingAlgorithm, provider.asymmetricSigning.contains(claims.algorithm)
     else { throw IdentityError.claims }
     return CalendarIdentityLabel(issuer: claims.issuer, clientID: registration.clientID,
-                                 subject: claims.subject, validUntil: claims.expires)
+                                 subject: claims.subject, validUntil: min(claims.expires, bearerExpiry))
   }
 
   private func record() throws -> RevocableCalendarIdentity? {

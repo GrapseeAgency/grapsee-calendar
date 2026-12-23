@@ -157,8 +157,8 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
         granted->canDeliver=granted&&noticePermissionGranted(context)
-        draft=draft.copy(localEnabled=canDeliver)
-        if(!draft.localEnabled)status="Android notification permission is off. Enable it in system settings."
+        draft=draft.copy(localEnabled=granted)
+        if(!canDeliver)status="Android is blocking Calendar notifications. Review system notification settings."
     }
     fun back(){if(draft==workspace.notice)onBack() else discard="back"}
     var pendingTime by remember { mutableStateOf<Triple<Int,String,(Int)->Unit>?>(null) }
@@ -175,7 +175,11 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
             draft=draft.copy(localEnabled=true)
         } else if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else status="Android notification permission is off. Enable it in system settings."
+        else {
+            // Preserve an explicit app opt-in even if Android has muted the app or channel.
+            draft=draft.copy(localEnabled=true)
+            status="Android is blocking Calendar notifications. Review system notification settings."
+        }
     }
     val deliveryUi=calendarNoticeUiState(draft.localEnabled,allowDelivery,canDeliver)
     val activeDelivery=deliveryUi.deliveryActive
@@ -276,7 +280,7 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
         TactileModal(onDismissRequest={option=""}){
             TactileHeader(when(option){"first"->"First Alert";"second"->"Second Alert";else->"Snooze Duration"})
             Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                if(option=="snooze")listOf(1,5,10,15,30,60).forEach{v->
+                if(option=="snooze")listOf(1,5,10,15,30,60,MAX_SNOOZE_MINUTES).forEach{v->
                     TactileOption("${v} minutes",glyph=durationTactileGlyph(v),cue=TactileCue.Check,selected=draft.snoozeMinutes==v,onClick={draft=draft.copy(snoozeMinutes=v);option=""})
                 } else leadOptions.forEach{v->
                     TactileOption(leadLabel(v),glyph=durationTactileGlyph(v),cue=TactileCue.Check,

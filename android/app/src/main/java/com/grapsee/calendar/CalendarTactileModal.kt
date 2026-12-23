@@ -157,9 +157,21 @@ internal fun TactileModal(
 ) {
     TactileLayer(onDismissRequest) {
         val height = maxHeight
-        Column(modifier.padding(horizontal=16.dp).widthIn(max=maxWidth).fillMaxWidth().heightIn(max=height)
-            .tactileCard().testTag("tactile-modal").padding(horizontal=17.dp,vertical=16.dp),
-            verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+        val layout = calendarSheetLayout(height.value,LocalDensity.current.fontScale)
+        val frame = modifier.padding(horizontal=16.dp).widthIn(max=maxWidth).fillMaxWidth().heightIn(max=height)
+            .tactileCard().testTag("tactile-modal")
+        if (layout.scrollWholeSheet) {
+            // An IME, landscape window, or very large type can leave too
+            // little room for even the fixed header and footer. Preserve the
+            // inner weighted/scrolling bodies with a finite content constraint,
+            // while making the entire card reachable by scrolling.
+            Column(frame.verticalScroll(rememberScrollState())
+                .heightIn(max=layout.contentHeightDp.dp).padding(horizontal=17.dp,vertical=16.dp),
+                verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+        } else {
+            Column(frame.padding(horizontal=17.dp,vertical=16.dp),
+                verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+        }
     }
 }
 
@@ -227,15 +239,19 @@ internal fun TactileFooter(dismiss: (@Composable () -> Unit)? = null,confirm: (@
 
 @Composable
 internal fun TactileAction(label: String,onClick: () -> Unit,primary: Boolean = false,
-    enabled: Boolean = true,dangerous: Boolean = false,accessibilityLabel: String? = null) {
+    enabled: Boolean = true,dangerous: Boolean = false,accessibilityLabel: String? = null,
+    selectedChoice: Boolean? = null) {
     val p=calendarSurfaceColors()
     val shape=RoundedCornerShape(10.dp)
     val fill=if(primary) {
         if(!enabled) p.addField else if(dangerous) p.error else p.primary
     } else Color.Transparent
     val ink=if(!enabled) p.muted else if(primary&&dangerous) p.onError else if(primary) p.onPrimary else if(dangerous) p.error else p.ink
+    val interaction = if (selectedChoice != null) Modifier.selectable(
+        selected=selectedChoice,enabled=enabled,role=Role.RadioButton,onClick=onClick
+    ) else Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)
     Box(Modifier.heightIn(min=44.dp).clip(shape).background(fill)
-        .clickable(enabled=enabled,role=Role.Button,onClick=onClick)
+        .then(interaction)
         .semantics { if(accessibilityLabel!=null)contentDescription=accessibilityLabel }.padding(horizontal=13.dp,vertical=8.dp),
         contentAlignment=Alignment.Center) {
         Text(label,color=ink,fontSize=14.sp,lineHeight=18.sp,letterSpacing=0.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
@@ -245,7 +261,8 @@ internal fun TactileAction(label: String,onClick: () -> Unit,primary: Boolean = 
 @Composable
 internal fun TactileOption(title: String,subtitle: String? = null,glyph: TactileGlyph = TactileGlyph.Info,
     cue: TactileCue = TactileCue.Arrow,selected: Boolean = false,enabled: Boolean = true,
-    modifier: Modifier = Modifier,toggleRole: Role? = null,onClick: () -> Unit) {
+    modifier: Modifier = Modifier,toggleRole: Role? = null,
+    radioChoice: Boolean = cue == TactileCue.Check,onClick: () -> Unit) {
     val p=calendarSurfaceColors()
     val violet=glyph in setOf(TactileGlyph.Layers,TactileGlyph.FocusSet,TactileGlyph.Edit,TactileGlyph.Theme,
         TactileGlyph.Repeat,TactileGlyph.Json,TactileGlyph.Target)
@@ -259,7 +276,7 @@ internal fun TactileOption(title: String,subtitle: String? = null,glyph: Tactile
     val interaction = when {
         toggleRole != null -> Modifier.toggleable(value=selected,enabled=enabled,role=toggleRole,
             onValueChange={onClick()})
-        cue == TactileCue.Check -> Modifier.selectable(selected=selected,enabled=enabled,
+        radioChoice -> Modifier.selectable(selected=selected,enabled=enabled,
             role=Role.RadioButton,onClick=onClick)
         else -> Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)
     }
@@ -386,8 +403,8 @@ internal fun TactileTimePicker(initial:Int,clock24:Boolean,onDismissRequest:()->
                 TactileNumber("Minute",minute,2,Modifier.weight(1f)){minute=it}
             }
             if(!clock24) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                TactileAction("AM",{pm=false},primary=!pm)
-                TactileAction("PM",{pm=true},primary=pm)
+                TactileAction("AM",{pm=false},primary=!pm,selectedChoice=!pm)
+                TactileAction("PM",{pm=true},primary=pm,selectedChoice=pm)
             }
         }
         TactileFooter(dismiss={TactileAction("Cancel",onDismissRequest)},confirm={

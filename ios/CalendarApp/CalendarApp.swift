@@ -11,6 +11,7 @@ struct GrapseeCalendarApp: App {
     WindowGroup {
       CalendarHome(book: book)
         .environment(\.calendarAppearanceOverride, book.preferredScheme)
+        .environment(\.calendarAccentTheme, book.workspace.preferences.visibleAccentTheme)
         .preferredColorScheme(book.preferredScheme)
     }
   }
@@ -68,7 +69,12 @@ struct LocalCalendarChoice: Identifiable {
     default: return nil
     }
   }
-  func calendarKey(_ event: PlanEvent) -> String { event.calendarID?.uuidString ?? event.displayCategory.rawValue }
+  func calendarKey(_ event: PlanEvent) -> String {
+    if let id = event.calendarID, workspace.calendars.contains(where: { $0.id == id }) {
+      return id.uuidString
+    }
+    return event.displayCategory.rawValue
+  }
   func calendarName(_ event: PlanEvent) -> String {
     calendarChoices.first { $0.id == calendarKey(event) }?.name ?? "Local Calendar"
   }
@@ -162,7 +168,10 @@ struct LocalCalendarChoice: Identifiable {
       if !previewEntries.isEmpty && !FileManager.default.fileExists(atPath: file.url.path) {
         try file.write(previewEntries)
       }
-      events = try file.read()
+      let saved = try file.read()
+      events = workspaceReady
+        ? CalendarEventRecovery.remap(saved, allowedCalendars: Set(workspace.calendars.map(\.id)))
+        : saved
       ready = true
       error = nil
     } catch {
@@ -296,7 +305,7 @@ struct LocalCalendarChoice: Identifiable {
   }
 
   private func preserveBeforeDestructiveChange() throws {
-    guard ready else { throw Problem("Open your saved calendar before changing it.") }
+    guard ready && workspaceReady else { throw Problem("Open your saved calendar and settings before changing it.") }
     guard workspace.preferences.automaticEventBackups == true else { return }
     do {
       automaticBackupPoints = try automaticBackups.record(events)
@@ -315,13 +324,13 @@ struct LocalCalendarChoice: Identifiable {
     guard FileManager.default.fileExists(atPath: backupFile.url.path) else { throw Problem("No event backup found.") }
     let saved = try EventFile.decode(Data(contentsOf: backupFile.url))
     try preserveBeforeDestructiveChange()
-    guard commit(saved) else { throw Problem("Could not restore the backup. Saved events were not replaced.") }
+    guard commit(CalendarEventRecovery.remap(saved, allowedCalendars: Set(workspace.calendars.map(\.id)))) else { throw Problem("Could not restore the backup. Saved events were not replaced.") }
   }
 
   func restoreAutomaticBackup(_ day: String) throws {
     let saved = try automaticBackups.read(day)
     try preserveBeforeDestructiveChange()
-    guard commit(saved) else { throw Problem("Could not restore the automatic backup. Saved events were not replaced.") }
+    guard commit(CalendarEventRecovery.remap(saved, allowedCalendars: Set(workspace.calendars.map(\.id)))) else { throw Problem("Could not restore the automatic backup. Saved events were not replaced.") }
   }
 
   func clearSavedEvents() throws {
@@ -330,10 +339,11 @@ struct LocalCalendarChoice: Identifiable {
   }
 
   func commit(_ next: [PlanEvent]) -> Bool {
-    guard ready else { return false }
+    guard ready && workspaceReady else { return false }
     do {
-      try file.write(next)
-      events = next.sorted(by: PlanEvent.ordered)
+      let recovered = CalendarEventRecovery.remap(next, allowedCalendars: Set(workspace.calendars.map(\.id)))
+      try file.write(recovered)
+      events = recovered.sorted(by: PlanEvent.ordered)
       refreshAutomaticBackups()
       refreshLocalNotices()
       return true
@@ -451,6 +461,8 @@ struct CalendarHome: View {
   @State private var agendaScrollRequest = 0
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .body) private var dayFont: CGFloat = 13.5
   @ScaledMetric(relativeTo: .headline) private var titleFont: CGFloat = 18.0
@@ -465,26 +477,27 @@ struct CalendarHome: View {
     _jumpDay = State(initialValue: book.initialDay)
   }
 
-  private var dark: Bool { scheme == .dark }
-  private var paper: Color { dark ? Color(white: 0.10) : Color(red: 0.986, green: 0.980, blue: 0.963) }
-  private var agendaPaper: Color { dark ? Color(white: 0.13) : Color(red: 0.974, green: 0.966, blue: 0.941) }
-  private var cardPaper: Color { dark ? Color(white: 0.15) : Color(red: 0.986, green: 0.981, blue: 0.959) }
-  private var segmentPaper: Color { dark ? Color(white: 0.17) : Color(red: 0.946, green: 0.932, blue: 0.910) }
-  private var rule: Color { dark ? Color.white.opacity(0.19) : Color(red: 0.85, green: 0.83, blue: 0.79) }
-  private var blue: Color { book.workspace.preferences.visibleAccentTheme.readable(dark) }
+  private var dark: Bool { (book.preferredScheme ?? savedAppearance ?? scheme) == .dark }
+  private var palette: CalendarThemePalette { .init(dark: dark, accent: book.workspace.preferences.visibleAccentTheme) }
+  private var paper: Color { palette.base }
+  private var agendaPaper: Color { palette.page }
+  private var cardPaper: Color { palette.tile }
+  private var segmentPaper: Color { palette.inset }
+  private var rule: Color { palette.line }
+  private var blue: Color { palette.accentInk }
   private var tileFill: LinearGradient {
     LinearGradient(
-      colors: book.workspace.preferences.visibleAccentTheme.calendarTile,
+      colors: palette.actionGradient,
       startPoint: .topLeading, endPoint: .bottomTrailing
     )
   }
   private var fabFill: LinearGradient {
     LinearGradient(
-      colors: [book.workspace.preferences.visibleAccentTheme.calendarTile[0], book.workspace.preferences.visibleAccentTheme.calendarInk],
+      colors: [palette.actionGradient[0], palette.action],
       startPoint: .topLeading, endPoint: .bottomTrailing
     )
   }
-  private var mutedBlue: Color { dark ? Color(red: 0.73, green: 0.83, blue: 1) : Color(red: 0.16, green: 0.32, blue: 0.62) }
+  private var mutedBlue: Color { palette.accentInk }
   private var today: Date { book.homeToday }
   private var storedVisible: [PlanEvent] { book.events.filter { book.visibleKeys.contains(book.calendarKey($0)) } }
   private var showWeekNumbers: Bool { book.workspace.preferences.showWeekNumbers ?? false }
@@ -506,7 +519,7 @@ struct CalendarHome: View {
       start = day
       end = min(Days.calendar.date(byAdding: .year, value: 1, to: day) ?? day, Days.date("2100-12-31")!)
     }
-    return CalendarOccurrence.visible(storedVisible, start: start, end: end, viewingZone: book.viewingZone, keepFutureOneOffs: mode == .agenda)
+    return CalendarOccurrence.visible(storedVisible, start: start, end: end, viewingZone: book.viewingZone, keepFutureOneOffs: mode == .agenda, keepFutureSeries: mode == .agenda)
   }
   private var byDay: [String: [PlanEvent]] { Dictionary(grouping: filtered, by: \.day) }
   private var toolbarTitle: String {
@@ -644,7 +657,7 @@ struct CalendarHome: View {
             .background {
               if mode == .agenda {
                 LinearGradient(
-                  colors: [agendaPaper, dark ? Color(white: 0.12) : paper],
+                  colors: [agendaPaper, palette.raisedBase],
                   startPoint: .topLeading, endPoint: .bottomTrailing
                 )
               } else { mode == .month ? agendaPaper : paper }
@@ -731,10 +744,10 @@ struct CalendarHome: View {
         } glyph: {
           Image(systemName: "person.fill")
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(dark ? Color(white: 0.83) : Color(red: 0.33, green: 0.40, blue: 0.37))
+            .foregroundStyle(palette.muted)
             .frame(width: 24, height: 24)
             .background(
-              dark ? Color(white: 0.24) : Color(red: 0.84, green: 0.87, blue: 0.82), in: Circle()
+              palette.badge, in: Circle()
             )
         }
       }.padding(.trailing, -6)
@@ -956,6 +969,11 @@ struct CalendarHome: View {
               let entries = grouped[key, default: []]
               VStack(alignment: .leading, spacing: 7) {
                 agendaHeader(date, entries: entries, includesToday: true, showDuration: false)
+                if date > (Days.calendar.date(byAdding: .year, value: 1, to: day) ?? day),
+                   entries.contains(where: { $0.repeatRule != nil }) {
+                  Text("Next occurrence of a later series · recurring listings within one year")
+                    .font(.caption).foregroundStyle(.secondary)
+                }
                 VStack(spacing: 9) {
                   ForEach(entries, id: \.renderID) { event in
                     eventRow(event, reservesFAB: false, minimumHeight: 50)
@@ -1005,7 +1023,8 @@ struct CalendarHome: View {
     let count = eventCountText(entries)
     let minutes = entries.reduce(0) { $0 + $1.durationMinutes }
     let summary = showDuration && minutes > 0 ? count + " • " + duration(minutes) : count
-    let title = Text(Days.display(date, "EEEEMMMMd") + (isToday ? " • Today" : ""))
+    let dateFormat = Days.calendar.component(.year, from: date) == Days.calendar.component(.year, from: day) ? "EEEEMMMMd" : "EEEEMMMMdyyyy"
+    let title = Text(Days.display(date, dateFormat) + (isToday ? " • Today" : ""))
       .font(.system(size: eventFont + 0.5, weight: .semibold))
       .accessibilityAddTraits(.isHeader)
       .accessibilityIdentifier("calendar.agenda.day." + Days.key(date))
@@ -1093,7 +1112,7 @@ struct CalendarHome: View {
         )
           .font(.system(size: eventFont)).foregroundStyle(.secondary)
           .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
-          .background(dark ? Color(white: 0.16) : Color.white, in: RoundedRectangle(cornerRadius: 8))
+          .background(palette.field, in: RoundedRectangle(cornerRadius: 8))
           .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(rule, lineWidth: 0.65).allowsHitTesting(false) }
           .shadow(color: .black.opacity(dark ? 0.10 : 0.05), radius: 1.5, y: 1)
           .padding(.vertical, 5).contentShape(Rectangle())
@@ -1274,14 +1293,17 @@ private struct CalendarTimeGrid: View {
   let onAdd: (Date, Int) -> Void
 
   @Environment(\.colorScheme) private var theme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var textSize
   private var singleDay: Bool { dates.count == 1 }
   private var narrow: Bool { dates.count > 3 }
-  private var dark: Bool { theme == .dark }
-  private var paper: Color { dark ? Color(white: 0.10) : Color(red: 0.987, green: 0.981, blue: 0.965) }
-  private var railPaper: Color { dark ? Color(white: 0.14) : Color(red: 0.973, green: 0.964, blue: 0.943) }
-  private var rule: Color { dark ? .white.opacity(0.18) : Color(red: 0.86, green: 0.84, blue: 0.81) }
-  private var selection: Color { Color(red: 0.24, green: 0.44, blue: 0.86) }
+  private var dark: Bool { (savedAppearance ?? theme) == .dark }
+  private var palette: CalendarThemePalette { .init(dark: dark, accent: accentTheme) }
+  private var paper: Color { palette.base }
+  private var railPaper: Color { palette.page }
+  private var rule: Color { palette.line }
+  private var selection: Color { palette.action }
   private var nowInk: Color { dark ? Color(red: 1.0, green: 0.50, blue: 0.50) : Color(red: 0.72, green: 0.17, blue: 0.19) }
   private var axis: CGFloat { max(48, min(64, viewportWidth * 0.142)) }
   private var column: CGFloat { max(1, (viewportWidth - axis) / CGFloat(max(1, dates.count))) }
@@ -1630,6 +1652,8 @@ struct CalendarYearOverview: View {
   let onMonth: (Date) -> Void
 
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .headline) private var monthFont: CGFloat = 13
   @ScaledMetric(relativeTo: .body) private var numberFont: CGFloat = 10.5
@@ -1640,13 +1664,10 @@ struct CalendarYearOverview: View {
 
   private var year: Int { Days.calendar.component(.year, from: day) }
   private var yearKey: String { String(Days.key(day).prefix(4)) + "-" }
-  private var rule: Color {
-    scheme == .dark ? .white.opacity(0.19) : Color(red: 0.85, green: 0.83, blue: 0.79)
-  }
-  private var footer: Color {
-    scheme == .dark ? Color(white: 0.13) : Color(red: 0.974, green: 0.966, blue: 0.941)
-  }
-  private var tile: Color { Color(red: 0.23, green: 0.42, blue: 0.82) }
+  private var palette: CalendarThemePalette { .init(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
+  private var rule: Color { palette.line }
+  private var footer: Color { palette.page }
+  private var tile: Color { palette.action }
   private var monthColumns: [GridItem] {
     // Favor legibility over dense columns when the user asks for larger text.
     let count = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xxLarge ? 2 : 3)
@@ -1818,12 +1839,14 @@ private enum CalendarClock {
 
 private struct CalendarPanelStyle {
   let dark: Bool
-  var paper: Color { dark ? Color(white: 0.10) : Color(red: 0.986, green: 0.980, blue: 0.963) }
-  var surface: Color { dark ? Color(white: 0.13) : Color(red: 0.974, green: 0.966, blue: 0.941) }
-  var rule: Color { dark ? .white.opacity(0.18) : Color(red: 0.85, green: 0.83, blue: 0.79) }
-  var blue: Color { dark ? Color(red: 0.62, green: 0.74, blue: 1) : Color(red: 0.16, green: 0.32, blue: 0.62) }
+  let accent: CalendarAccentTheme
+  private var palette: CalendarThemePalette { .init(dark: dark, accent: accent) }
+  var paper: Color { palette.base }
+  var surface: Color { palette.page }
+  var rule: Color { palette.line }
+  var blue: Color { palette.accentInk }
   var card: some View {
-    RoundedRectangle(cornerRadius: 10).fill(paper)
+    RoundedRectangle(cornerRadius: 10).fill(palette.tile)
       .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(rule, lineWidth: 0.7) }
       .shadow(color: .black.opacity(dark ? 0.14 : 0.07), radius: 1.5, y: 1)
   }
@@ -1832,8 +1855,8 @@ private struct CalendarPanelStyle {
     Button(action: action) {
       Image(systemName: "plus").font(.system(size: 20, weight: .medium))
         .foregroundStyle(Color.white).frame(width: 44, height: 44)
-        .background(Color(red: 0.19, green: 0.39, blue: 0.87), in: Circle())
-        .shadow(color: Color.blue.opacity(0.27), radius: 5, y: 3)
+        .background(palette.action, in: Circle())
+        .shadow(color: palette.action.opacity(0.27), radius: 5, y: 3)
     }.buttonStyle(.plain).accessibilityLabel("Add event")
       .padding(.trailing, 14).padding(.bottom, 9)
   }
@@ -1854,7 +1877,7 @@ private struct CalendarPanelStyle {
           }
         }
         .frame(minHeight: 35)
-        .background(dark ? Color(white: 0.15) : Color.white, in: RoundedRectangle(cornerRadius: 8))
+        .background(palette.field, in: RoundedRectangle(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(rule, lineWidth: 0.7).allowsHitTesting(false) }
         .padding(.vertical, 4).contentShape(Rectangle())
       }.buttonStyle(.plain).padding(.horizontal, 14)
@@ -1900,6 +1923,8 @@ private struct EventDetail: View {
   @ObservedObject var book: Book
   var presentedOccurrence: PlanEvent? = nil
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.openURL) private var openURL
   @State private var mapDestination: URL?
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -1908,7 +1933,7 @@ private struct EventDetail: View {
   @State private var deleting = false
   @State private var sharing = false
   @State private var notice: String?
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var event: PlanEvent? { book.events.first { $0.id == id } }
   private var barHeight: CGFloat { typeSize >= .xxLarge ? 44 : 32 }
 
@@ -2182,6 +2207,8 @@ private struct Editor: View {
   let finish: (Date) -> Void
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @State private var title: String
   @State private var notes: String
   @State private var location: String
@@ -2217,7 +2244,7 @@ private struct Editor: View {
     _end = State(initialValue: Date(timeIntervalSince1970: Double((seed?.end ?? min(1439, minute + book.workspace.preferences.duration)) * 60)))
   }
 
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var caption: String { item.asTemplate ? "New Template" : item.existing == nil ? "New Event" : "Edit Event" }
   private var barHeight: CGFloat { typeSize >= .xxLarge ? 44 : 32 }
   private var featuredChoices: [LocalCalendarChoice] {
@@ -2524,7 +2551,7 @@ private struct Editor: View {
         category: accent == .general ? nil : accent, calendarID: UUID(uuidString: calendarKey),
         location: clean(location).isEmpty ? nil : clean(location), url: clean(url).isEmpty ? nil : clean(url)).checked()
       if !item.asTemplate && book.workspace.preferences.conflictWarnings == true,
-         !CalendarAvailability.conflicts(event, among: book.events, viewingZone: book.viewingZone).isEmpty {
+         CalendarAvailability.firstConflictDay(event, among: book.events, today: book.homeToday, viewingZone: book.viewingZone) != nil {
         focusedInput = nil; conflict = event; return
       }
       completeSave(event)
@@ -2562,6 +2589,8 @@ private struct CalendarSearch: View {
   let day: Date
   let onBack: () -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @State private var query = ""
   @FocusState private var queryFocused: Bool
   @State private var key: String?
@@ -2569,16 +2598,32 @@ private struct CalendarSearch: View {
   @State private var hasLocation = false
   @State private var selected: PlanEvent?
   @State private var creating: EditItem?
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var matching: [PlanEvent] {
     let words = term.split(whereSeparator: \.isWhitespace).map(String.init)
     let today = book.homeToday
-    let horizon = Days.calendar.date(byAdding: .year, value: 1, to: today) ?? today
+    let horizon = min(Days.calendar.date(byAdding: .year, value: 1, to: today) ?? today, Days.date("2100-12-31")!)
+    let now = book.currentInstant
+    let minute = book.currentMinute
+    let todayKey = Days.key(today)
+    let finished: (PlanEvent) -> Bool = {
+      if let projected = $0.projection { return projected.actualEnd <= now }
+      return $0.day < todayKey || ($0.day == todayKey && ($0.end ?? 1440) <= minute)
+    }
     let candidates = book.events.flatMap { event -> [PlanEvent] in
-      if event.repeatRule != nil, let upcoming = CalendarOccurrence.visible([event], start: today, end: horizon, viewingZone: book.viewingZone).first {
-        return [upcoming]
+      guard event.repeatRule != nil else { return CalendarOccurrence.anchor(event, viewingZone: book.viewingZone) }
+      if when != .past {
+        let forward = CalendarOccurrence.visible([event], start: today, end: horizon, viewingZone: book.viewingZone, keepFutureSeries: true)
+        if let next = forward.first(where: { !finished($0) }) { return [next] }
+        // A finished appointment today must not suppress a very sparse next occurrence.
+        if let tomorrow = Days.calendar.date(byAdding: .day, value: 1, to: today), tomorrow <= horizon,
+           let next = CalendarOccurrence.visible([event], start: tomorrow, end: horizon,
+              viewingZone: book.viewingZone, keepFutureSeries: true).first { return [next] }
       }
+      let pastStart = max(Days.calendar.date(byAdding: .year, value: -1, to: today) ?? today, Days.date("1900-01-01")!)
+      let recent = CalendarOccurrence.visible([event], start: pastStart, end: today, viewingZone: book.viewingZone)
+      if let last = recent.last(where: finished) { return [last] }
       return CalendarOccurrence.anchor(event, viewingZone: book.viewingZone)
     }.sorted(by: PlanEvent.ordered)
     return candidates.filter { event in
@@ -2825,27 +2870,28 @@ struct CalendarWorkspacePanels: View {
   @State private var pendingTemplateDeletion: CalendarTemplate?
   @State private var pendingFocusDeletion: CalendarFocusSet?
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .body) private var mainFont: CGFloat = 13
   @ScaledMetric(relativeTo: .footnote) private var secondaryFont: CGFloat = 10.8
   @ScaledMetric(relativeTo: .headline) private var titleFont: CGFloat = 18
 
-  private var dark: Bool { scheme == .dark }
-  private var blue: Color { book.workspace.preferences.visibleAccentTheme.readable(dark) }
-  private var fabBlue: Color { book.workspace.preferences.visibleAccentTheme.calendarInk }
-  private var paper: Color { dark ? Color(white: 0.105) : Color(red: 0.985, green: 0.980, blue: 0.956) }
-  private var page: Color { dark ? Color(white: 0.13) : Color(red: 0.966, green: 0.955, blue: 0.931) }
-  private var rule: Color { dark ? Color.white.opacity(0.17) : Color(red: 0.86, green: 0.84, blue: 0.81) }
-  private var selectedFill: Color { dark ? blue.opacity(0.14) : Color(red: 0.91, green: 0.94, blue: 0.985) }
+  private var dark: Bool { (book.preferredScheme ?? savedAppearance ?? scheme) == .dark }
+  private var palette: CalendarThemePalette { .init(dark: dark, accent: book.workspace.preferences.visibleAccentTheme) }
+  private var blue: Color { palette.accentInk }
+  private var fabBlue: Color { palette.action }
+  private var paper: Color { palette.base }
+  private var page: Color { palette.page }
+  private var rule: Color { palette.line }
+  private var selectedFill: Color { palette.selection }
   private var focusSets: [CalendarFocusSet] { book.workspace.focusSets }
   private var calendars: [LocalCalendarChoice] { book.calendarChoices }
   private var displayedKeys: Set<String> { Set(calendars.map(\.id)) }
   private var shownKeys: Set<String> { book.visibleKeys.intersection(displayedKeys) }
   private var compact: Bool { typeSize < .xxLarge }
   private var workspaceBarHeight: CGFloat { compact ? 34 : 44 }
-  private var mutedText: Color {
-    dark ? Color(white: 0.72) : Color(red: 0.36, green: 0.35, blue: 0.33)
-  }
+  private var mutedText: Color { palette.muted }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -2876,7 +2922,7 @@ struct CalendarWorkspacePanels: View {
             Image(systemName: "plus").font(.system(size: 20, weight: .medium))
               .foregroundStyle(.white).frame(width: 44, height: 44)
               .background(
-                LinearGradient(colors: [book.workspace.preferences.visibleAccentTheme.calendarTile[0], fabBlue],
+                LinearGradient(colors: [palette.actionGradient[0], fabBlue],
                                startPoint: .topLeading, endPoint: .bottomTrailing),
                 in: Circle()
               )
@@ -2944,6 +2990,9 @@ struct CalendarWorkspacePanels: View {
       })
     .calendarConfirmation("Could not save", message: error ?? "", shown: error != nil,
                           cancel: nil, close: { error = nil })
+    .environment(\.calendarAccentTheme, book.workspace.preferences.visibleAccentTheme)
+    .environment(\.calendarAppearanceOverride, book.preferredScheme)
+    .environment(\.colorScheme, book.preferredScheme ?? scheme)
   }
 
   private var header: some View {
@@ -2999,7 +3048,7 @@ struct CalendarWorkspacePanels: View {
       }
       .foregroundStyle(.secondary)
       .padding(.horizontal, 12).frame(minHeight: 39)
-      .background(dark ? Color(white: 0.15) : Color.white, in: RoundedRectangle(cornerRadius: 9))
+      .background(palette.field, in: RoundedRectangle(cornerRadius: 9))
       .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(rule, lineWidth: 0.7) }
       .shadow(color: .black.opacity(dark ? 0 : 0.05), radius: 1.3, y: 1)
       .contentShape(Rectangle()).frame(minHeight: 44)
@@ -3021,7 +3070,7 @@ struct CalendarWorkspacePanels: View {
   private func card<Content: View>(selected: Bool = false, @ViewBuilder content: () -> Content) -> some View {
     content()
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(selected ? selectedFill : paper, in: RoundedRectangle(cornerRadius: 10))
+      .background(selected ? selectedFill : palette.tile, in: RoundedRectangle(cornerRadius: 10))
       .overlay {
         RoundedRectangle(cornerRadius: 10)
           .strokeBorder(selected ? blue.opacity(0.36) : rule, lineWidth: 0.75)
@@ -3270,7 +3319,7 @@ struct CalendarWorkspacePanels: View {
         }
       }
       .padding(.horizontal, 10).frame(minHeight: 38)
-      .background(dark ? Color(white: 0.15) : Color.white, in: RoundedRectangle(cornerRadius: 9))
+      .background(palette.field, in: RoundedRectangle(cornerRadius: 9))
       .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(rule, lineWidth: 0.7) }
 
       ScrollView(.horizontal, showsIndicators: false) {
@@ -3449,7 +3498,7 @@ struct CalendarWorkspacePanels: View {
         Button { choosingDefaultZone = true } label: {
           VStack(alignment: .leading, spacing: 3) {
             settingRow("Default Time Zone Lock", value: defaultZoneLabel, actionable: true)
-            Text("Blank timed drafts only. Timeline slots, Quick Add and all-day dates stay local.")
+            Text("New timed drafts and Quick Add use this zone. Explicit timeline slots and all-day dates stay local.")
               .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 9).padding(.bottom, 7)
           }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("Default Time Zone Lock")
@@ -3692,8 +3741,10 @@ private struct CalendarViewMenu: View {
   let onSelect: (Mode) -> Void
   let onToggleWeekNumbers: () -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   var body: some View {
     ScrollView {
       VStack(spacing: 0) {
@@ -3735,7 +3786,7 @@ private struct CalendarViewMenu: View {
           .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
       }
     }.frame(idealWidth: 290, maxWidth: 330, idealHeight: 390, maxHeight: 490)
-      .background(CalendarWarmPalette(dark: scheme == .dark).base)
+      .background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).base)
   }
 }
 
@@ -3749,8 +3800,10 @@ private struct CalendarJumpPanel: View {
   @State private var selectingYear = false
   @State private var proposedYear = 2027
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   init(current: Date, today: Date, mode: Mode, cancel: @escaping () -> Void,
        go: @escaping (Date) -> Void, selected: Date) {
     self.current = current; self.today = today; self.mode = mode
@@ -3879,10 +3932,12 @@ private struct CalendarDateTimeTool: View {
   let cancel: () -> Void
   let done: (CalendarDateTimeDraft) -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var navigationMonth: Date?
   @State private var warning: String?
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var month: Date { navigationMonth ?? draft.date }
   init(draft: CalendarDateTimeDraft, mondayFirst: Bool, duration: Int,
        findFree: @escaping (Date, Int, Int) -> Int?, cancel: @escaping () -> Void,
@@ -3943,7 +3998,7 @@ private struct CalendarDateTimeTool: View {
           if let warning { Text(warning).font(.caption).foregroundStyle(.red) }
         }.padding(14)
       }
-    }.background(CalendarWarmPalette(dark: scheme == .dark).base).tint(ui.blue)
+    }.background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).base).tint(ui.blue)
       .environment(\.calendar, Days.calendar).environment(\.timeZone, Days.utc)
   }
 
@@ -4004,7 +4059,9 @@ private struct CalendarTimeZoneTool: View {
   let defaultMode: Bool
   @State private var term = ""
   @Environment(\.colorScheme) private var scheme
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private let popular = ["Asia/Dhaka", "America/New_York", "UTC", "Europe/London", "Asia/Dubai",
                          "Asia/Singapore", "Asia/Tokyo", "America/Los_Angeles"]
   init(selected: String?, defaultMode: Bool = false, cancel: @escaping () -> Void, done: @escaping (String?) -> Void) {
@@ -4048,7 +4105,7 @@ private struct CalendarTimeZoneTool: View {
           group(term.isEmpty ? "POPULAR TIME ZONES" : "SEARCH RESULTS", matches)
         }.padding(14)
       }.scrollDismissesKeyboard(.interactively)
-    }.background(CalendarWarmPalette(dark: scheme == .dark).base).tint(ui.blue)
+    }.background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).base).tint(ui.blue)
   }
 
   private func group(_ label: String, _ list: [String]) -> some View {
@@ -4096,7 +4153,9 @@ private struct CalendarRepeatTool: View {
   @State private var custom = false
   @State private var warning: String?
   @Environment(\.colorScheme) private var scheme
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var weekday: Int { Days.calendar.component(.weekday, from: anchor) }
   init(anchor: Date, chosen: EventRepeatRule?, cancel: @escaping () -> Void,
        done: @escaping (EventRepeatRule?) -> Void) {
@@ -4130,7 +4189,7 @@ private struct CalendarRepeatTool: View {
           if let warning { Text(warning).font(.footnote).foregroundStyle(.red) }
         }.padding(14)
       }
-    }.background(CalendarWarmPalette(dark: scheme == .dark).base).tint(ui.blue)
+    }.background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).base).tint(ui.blue)
       .environment(\.calendar, Days.calendar).environment(\.timeZone, Days.utc)
   }
 
@@ -4239,6 +4298,8 @@ private struct CalendarAlertsScreen: View {
   let onDone: () -> Void
   let onNew: (() -> Void)?
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @State private var failure = false
   @State private var showingDigest = false
   init(book: Book, onDone: @escaping () -> Void, onNew: (() -> Void)?) {
@@ -4247,7 +4308,7 @@ private struct CalendarAlertsScreen: View {
     self.onDone = onDone; self.onNew = onNew
   }
   private var prefs: CalendarLocalNoticePreferences { book.workspace.preferences.localNotices ?? CalendarLocalNoticePreferences() }
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   var body: some View {
     VStack(spacing: 0) {
       CalendarScreenHeader("Alerts & Notifications", onBack: onDone) {
@@ -4455,7 +4516,9 @@ private struct CalendarLocalDigest: View {
   @ObservedObject var book: Book
   let close: () -> Void
   @Environment(\.colorScheme) private var scheme
-  private var palette: CalendarWarmPalette { .init(dark: scheme == .dark) }
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
+  private var palette: CalendarThemePalette { .init(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var entries: [PlanEvent] {
     CalendarOccurrence.visible(book.events.filter { book.visibleKeys.contains(book.calendarKey($0)) },
       start: book.homeToday, end: book.homeToday, viewingZone: book.viewingZone)
@@ -4561,6 +4624,8 @@ private struct CalendarUtilityScreen: View {
   let onNew: () -> Void
   let onCommand: (CalendarCommand) -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var format = "ics"
   @State private var included: Set<String>?
@@ -4576,6 +4641,7 @@ private struct CalendarUtilityScreen: View {
   @State private var eraseText = ""
   @State private var reviewImport: [PlanEvent]?
   @State private var picker = false
+  @State private var importICS = false
   @State private var exporting = false
   @State private var output: CalendarExchangeDocument?
   @State private var status: String?
@@ -4587,7 +4653,7 @@ private struct CalendarUtilityScreen: View {
     _from = State(initialValue: book.homeToday); _through = State(initialValue: book.homeToday)
   }
 
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private var compact: Bool { typeSize < .xxLarge }
   private var choices: Set<String> { included ?? Set(book.calendarChoices.map(\.id)) }
   private var exported: [PlanEvent] {
@@ -4640,7 +4706,7 @@ private struct CalendarUtilityScreen: View {
         case .failure: status = "The export could not be saved."
         }
       }
-      .fileImporter(isPresented: $picker, allowedContentTypes: [.json]) { result in readImport(result) }
+      .fileImporter(isPresented: $picker, allowedContentTypes: importICS ? [EventCalendarDocument.contentType] : [.json]) { result in readImport(result) }
       .calendarMenuHost()
       .calendarOverlay(choosingAutomaticBackup, close: { choosingAutomaticBackup = false }) {
         CalendarWarmCard(title: "Choose an automatic backup", subtitle: "Private event-only snapshots, dated in UTC.", local: true) {
@@ -4686,12 +4752,15 @@ private struct CalendarUtilityScreen: View {
       }
       .calendarOverlay(reviewImport != nil, close: { reviewImport = nil }) {
         if let imported = reviewImport {
-          CalendarWarmCard(title: "Merge selected JSON events?",
+          CalendarWarmCard(title: "Merge selected calendar events?",
             subtitle: "The selected file can include notes, locations and links. Imported entries stay on this device.", local: true) {
             EmptyView()
           } footer: {
             Button("Import \(imported.count) Events") {
-              if book.commit(book.events + imported) { status = "Imported \(imported.count) events. Existing IDs were skipped." }
+              let new = CalendarEventRecovery.newEntries(imported, existing: book.events,
+                allowedCalendars: Set(book.workspace.calendars.map(\.id)))
+              if new.isEmpty { status = "No new events in this file." }
+              else if book.commit(book.events + new) { status = "Imported \(new.count) events. Existing IDs were skipped." }
               else { status = "Nothing imported. Your saved events were not replaced." }
               reviewImport = nil
             }.buttonStyle(CalendarWarmConfirmationStyle())
@@ -4844,10 +4913,14 @@ private struct CalendarUtilityScreen: View {
         }.buttonStyle(.plain).accessibilityIdentifier("calendar.utility.data.erase")
       }
       group("IMPORT DATA") {
-        Button { picker = true } label: { row("Import Grapsee JSON", "Merge only", hint: "Up to 2 MB.", arrow: true) }
+        Button { importICS = false; picker = true } label: { row("Import Grapsee JSON", "Merge only", hint: "Up to 2 MB.", arrow: true) }
           .buttonStyle(.plain).accessibilityIdentifier("calendar.utility.data.import")
         ui.line
-        row("Import .ics / System Calendar", "Not integrated")
+        Button { importICS = true; picker = true } label: {
+          row("Import .ics File", "Merge only", hint: "Single-day events and supported repeats, up to 2 MB.", arrow: true)
+        }.buttonStyle(.plain).accessibilityIdentifier("calendar.utility.data.import-ics")
+        ui.line
+        row("System Calendar", "Not connected", hint: "Calendar imports selected files only. No system calendar access.")
       }
     }
   }
@@ -4995,19 +5068,20 @@ private struct CalendarUtilityScreen: View {
       defer { if access { source.stopAccessingSecurityScopedResource() } }
       let data = try FileHandle(forReadingFrom: source)
       defer { try? data.close() }
-      let content = try data.read(upToCount: 2 * 1024 * 1024 + 1) ?? Data()
-      guard content.count <= 2 * 1024 * 1024 else { throw Problem("Choose a Grapsee JSON file under 2 MB.") }
-      let existing = Set(book.events.map(\.id))
-      let allowed = Set(book.workspace.calendars.map(\.id))
-      let parsed = try EventFile.decode(content)
-      guard parsed.count <= 5_000 else { throw Problem("Import at most 5,000 records at once.") }
-      let new = parsed.filter { !existing.contains($0.id) }.map { event in
-        var copy = event
-        if let id = copy.calendarID, !allowed.contains(id) { copy.calendarID = nil }
-        return copy
+      let limit = 2 * 1024 * 1024
+      var content = Data()
+      while let chunk = try data.read(upToCount: min(64 * 1024, limit + 1 - content.count)), !chunk.isEmpty {
+        content.append(chunk)
+        guard content.count <= limit else { throw Problem("Choose a Grapsee JSON file up to 2 MB, or export a smaller date range.") }
       }
+      let parsed = try (importICS ? CalendarICSImport.decode(content) : EventFile.decode(content))
+      guard parsed.count <= 5_000 else { throw Problem("Import at most 5,000 records at once.") }
+      let new = CalendarEventRecovery.newEntries(parsed, existing: book.events,
+        allowedCalendars: Set(book.workspace.calendars.map(\.id)))
       if new.isEmpty { status = "No new events in this file." } else { reviewImport = new }
-    } catch { status = "Could not read a valid Grapsee JSON export. No data was changed." }
+    } catch let problem as Problem {
+      status = problem.message + " No data was changed."
+    } catch { status = "Could not read the selected calendar file. No data was changed." }
   }
 }
 
@@ -5020,15 +5094,27 @@ private struct CalendarConflictScreen: View {
   let anotherTime: () -> Void
   let confirm: (PlanEvent) -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
-  private var conflicts: [CalendarConflict] { CalendarAvailability.conflicts(draft, among: book.events, viewingZone: book.viewingZone) }
-  private var next: Int? { CalendarAvailability.nextStart(for: draft, among: book.events, atOrAfter: draft.start ?? 0, viewingZone: book.viewingZone) }
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
+  private var conflictOccurrence: PlanEvent {
+    var occurrence = draft
+    occurrence.day = CalendarAvailability.firstConflictDay(draft, among: book.events,
+      today: book.homeToday, viewingZone: book.viewingZone) ?? draft.day
+    return occurrence
+  }
+  private var conflicts: [CalendarConflict] { CalendarAvailability.conflicts(conflictOccurrence, among: book.events, viewingZone: book.viewingZone) }
+  private var next: Int? {
+    // A free slot on one day does not fix a whole recurring series.
+    guard draft.repeatRule == nil else { return nil }
+    return CalendarAvailability.nextStart(for: draft, among: book.events, atOrAfter: draft.start ?? 0, viewingZone: book.viewingZone)
+  }
   private var alternate: Int? {
     guard let next else { return nil }
     return CalendarAvailability.nextStart(for: draft, among: book.events, atOrAfter: max(840, next + 30), viewingZone: book.viewingZone)
   }
-  private var day: Date { Days.date(draft.day) ?? book.homeToday }
+  private var day: Date { Days.date(conflictOccurrence.day) ?? book.homeToday }
   private var warningInk: Color { scheme == .dark ? Color(red: 1, green: 0.77, blue: 0.34) : Color(red: 0.53, green: 0.34, blue: 0.11) }
   var body: some View {
     VStack(spacing: 0) {
@@ -5041,6 +5127,10 @@ private struct CalendarConflictScreen: View {
         VStack(alignment: .leading, spacing: 12) {
           banner
           comparison
+          if draft.repeatRule != nil {
+            Text("Recurring series: the anchor and next 90 days are checked for timed overlaps (anchor only with over 100 saved events). Choose another time manually; future overlaps are still possible.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
           Text("RECOMMENDED RESOLUTIONS").font(.caption).foregroundStyle(.secondary)
           if let next { choice("Move to next free slot today", time(next), id: "next") { move(next) } }
           if let alternate, alternate != next {
@@ -5057,8 +5147,8 @@ private struct CalendarConflictScreen: View {
         } else {
           HStack(spacing: 8) { footerActions }
         }
-      }.padding(12).background(CalendarWarmPalette(dark: scheme == .dark).base)
-    }.background(CalendarWarmPalette(dark: scheme == .dark).base).tint(ui.blue)
+      }.padding(12).background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).base)
+    }.background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).base).tint(ui.blue)
   }
 
   private var banner: some View {
@@ -5196,7 +5286,9 @@ private struct CalendarNaturalQuickAdd: View {
   @State private var conflict: PlanEvent?
   @FocusState private var editing: Bool
   @Environment(\.colorScheme) private var scheme
-  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: scheme == .dark) }
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
+  private var ui: CalendarPanelStyle { CalendarPanelStyle(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme) }
   private let examples = [
     "Studio review next Tuesday 10am to 11:30am at Workshop B #work",
     "Reading tomorrow at 7pm #personal",
@@ -5210,7 +5302,8 @@ private struct CalendarNaturalQuickAdd: View {
       try LocalQuickAdd.parse(input, today: book.homeToday, on: selectedDate,
                              defaultDuration: book.workspace.preferences.duration,
                              defaultCategory: choice?.accent ?? .general,
-                             defaultCalendar: UUID(uuidString: choice?.id ?? ""))
+                             defaultCalendar: UUID(uuidString: choice?.id ?? ""),
+                             defaultTimeZoneID: book.workspace.preferences.availableDefaultTimeZoneID)
     }
   }
   var body: some View {
@@ -5274,6 +5367,7 @@ private struct CalendarNaturalQuickAdd: View {
       if let location = event.location, !location.isEmpty { Label(location, systemImage: "mappin").font(.caption) }
       if let url = event.url, !url.isEmpty { Label("Saved link: " + url, systemImage: "link").font(.caption) }
       Label(book.calendarName(event), systemImage: "circle.fill").font(.caption).foregroundStyle(ui.blue)
+      if let zone = event.timeZoneID { Label("Time zone: " + zone, systemImage: "globe").font(.caption) }
       if let repeatRule = event.repeatRule {
         Label(repeatRule.frequency.rawValue.capitalized, systemImage: "repeat").font(.caption)
       }
@@ -5284,11 +5378,14 @@ private struct CalendarNaturalQuickAdd: View {
     guard let preview, let draft = try? preview.get() else { return }
     editing = false
     if book.workspace.preferences.conflictWarnings == true,
-       !CalendarAvailability.conflicts(draft, among: book.events, viewingZone: book.viewingZone).isEmpty { conflict = draft }
+       CalendarAvailability.firstConflictDay(draft, among: book.events, today: book.homeToday, viewingZone: book.viewingZone) != nil { conflict = draft }
     else { store(draft) }
   }
   private func store(_ event: PlanEvent) {
-    if book.commit(book.events + [event]) { finished(Days.date(event.day) ?? selectedDate) }
+    if book.commit(book.events + [event]) {
+      let displayDay = CalendarOccurrence.anchor(event, viewingZone: book.viewingZone).first.flatMap { Days.date($0.day) }
+      finished(displayDay ?? Days.date(event.day) ?? selectedDate)
+    }
     else { failure = "The event could not be saved." }
   }
 }
@@ -5304,32 +5401,49 @@ private extension EnvironmentValues {
   }
 }
 
-private struct CalendarWarmPalette {
-  let dark: Bool
-  var base: Color { dark ? rgb(0x282420) : rgb(0xFFFDF9) }
-  var tile: Color { dark ? rgb(0x302A25) : rgb(0xFAF8F4) }
-  var pressed: Color { dark ? rgb(0x453D35) : rgb(0xEFE8DC) }
-  var line: Color { dark ? rgb(0x5B5147) : rgb(0xDED8CE) }
-  var ink: Color { dark ? rgb(0xF5EDE2) : rgb(0x241F1B) }
-  var muted: Color { dark ? rgb(0xC5B9AA) : rgb(0x5D544B) }
-  var cobalt: Color { dark ? rgb(0xAAC4FF) : rgb(0x254CA3) }
-  var focus: Color { dark ? rgb(0xDFB1F5) : rgb(0x7542A4) }
-  var selection: Color { dark ? rgb(0x303B55) : rgb(0xEFF3FF) }
-  var selectionLine: Color { dark ? rgb(0x6E8DC8) : rgb(0x9FB3E5) }
-  var action: Color { rgb(0x294FA9) }
-  var destructiveInk: Color { dark ? rgb(0xFFB4AB) : rgb(0x9B251E) }
-  var scrim: Color { (dark ? rgb(0x161310) : rgb(0x201C18)).opacity(dark ? 0.44 : 0.40) }
-  private func rgb(_ value: UInt32) -> Color {
-    Color(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
-          blue: Double(value & 0xFF) / 255)
+private struct CalendarAccentThemeKey: EnvironmentKey {
+  static let defaultValue: CalendarAccentTheme = .cobalt
+}
+private extension EnvironmentValues {
+  var calendarAccentTheme: CalendarAccentTheme {
+    get { self[CalendarAccentThemeKey.self] }
+    set { self[CalendarAccentThemeKey.self] = newValue }
   }
+}
+
+/// Home defines the active surface hierarchy. Overlay, profile, forms and
+/// workspace components borrow these exact roles rather than independent themes.
+private struct CalendarThemePalette {
+  let dark: Bool
+  let accent: CalendarAccentTheme
+  var base: Color { dark ? Color(white: 0.10) : Color(red: 0.986, green: 0.980, blue: 0.963) }
+  var raisedBase: Color { dark ? Color(white: 0.12) : base }
+  var page: Color { dark ? Color(white: 0.13) : Color(red: 0.974, green: 0.966, blue: 0.941) }
+  var tile: Color { dark ? Color(white: 0.15) : Color(red: 0.986, green: 0.981, blue: 0.959) }
+  var field: Color { dark ? Color(white: 0.16) : Color.white }
+  var inset: Color { dark ? Color(white: 0.17) : Color(red: 0.946, green: 0.932, blue: 0.910) }
+  var pressed: Color { dark ? Color(white: 0.22) : inset }
+  var badge: Color { dark ? Color(white: 0.24) : inset }
+  var line: Color { dark ? Color.white.opacity(0.19) : Color(red: 0.85, green: 0.83, blue: 0.79) }
+  var ink: Color { dark ? Color(white: 0.94) : Color(white: 0.13) }
+  var muted: Color { dark ? Color(white: 0.73) : Color(white: 0.34) }
+  var accentInk: Color { accent.readable(dark) }
+  var focus: Color { dark ? Color(red: 0.81, green: 0.73, blue: 0.92) : Color(red: 0.45, green: 0.22, blue: 0.69) }
+  var selection: Color { accentInk.opacity(dark ? 0.17 : 0.11) }
+  var selectionLine: Color { accentInk.opacity(dark ? 0.80 : 0.55) }
+  var action: Color { accent.calendarInk }
+  var actionGradient: [Color] { accent.calendarTile }
+  var destructiveInk: Color { dark ? Color(red: 1, green: 0.71, blue: 0.67) : Color(red: 0.61, green: 0.15, blue: 0.12) }
+  var scrim: Color { Color(white: dark ? 0.05 : 0.12).opacity(dark ? 0.44 : 0.40) }
 }
 
 private struct CalendarWarmField: ViewModifier {
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   func body(content: Content) -> some View {
-    let palette = CalendarWarmPalette(dark: scheme == .dark)
-    content.foregroundStyle(palette.ink).tint(palette.cobalt)
+    let palette = CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme)
+    content.foregroundStyle(palette.ink).tint(palette.accentInk)
       .padding(9).background(palette.tile, in: RoundedRectangle(cornerRadius: 9))
       .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
   }
@@ -5341,10 +5455,11 @@ private struct CalendarWarmOverlay<Panel: View>: ViewModifier {
   let close: () -> Void
   @ViewBuilder var panel: () -> Panel
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.calendarAppearanceOverride) private var appearance
   private var effectiveScheme: ColorScheme { appearance ?? scheme }
-  private var palette: CalendarWarmPalette { .init(dark: effectiveScheme == .dark) }
+  private var palette: CalendarThemePalette { .init(dark: effectiveScheme == .dark, accent: accentTheme) }
 
   func body(content: Content) -> some View {
     content
@@ -5368,7 +5483,7 @@ private struct CalendarWarmOverlay<Panel: View>: ViewModifier {
               }
               .frame(width: usableWidth)
               .environment(\.colorScheme, effectiveScheme)
-              .tint(palette.cobalt)
+              .tint(palette.accentInk)
               .background(palette.base, in: RoundedRectangle(cornerRadius: 22))
               .clipShape(RoundedRectangle(cornerRadius: 22))
               .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(palette.line, lineWidth: 0.75).allowsHitTesting(false).accessibilityHidden(true) }
@@ -5415,6 +5530,8 @@ private struct CalendarWarmCard<Rows: View, Footer: View>: View {
   @ViewBuilder var rows: () -> Rows
   @ViewBuilder var footer: () -> Footer
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @AccessibilityFocusState private var titleFocused: Bool
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -5425,26 +5542,26 @@ private struct CalendarWarmCard<Rows: View, Footer: View>: View {
             VStack(alignment: .leading, spacing: 6) { heading; badge }
           }
         }
-        if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(CalendarWarmPalette(dark: scheme == .dark).muted) }
+        if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).muted) }
       }.frame(maxWidth: .infinity, alignment: .leading)
       VStack(spacing: 8, content: rows)
-      CalendarWarmPalette(dark: scheme == .dark).line.frame(height: 0.65).accessibilityHidden(true)
+      CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).line.frame(height: 0.65).accessibilityHidden(true)
       VStack(spacing: 4, content: footer)
     }.padding(17)
       .onAppear { titleFocused = true }
   }
   private var heading: some View {
-    Text(title).font(.headline.weight(.bold)).foregroundStyle(CalendarWarmPalette(dark: scheme == .dark).ink)
+    Text(title).font(.headline.weight(.bold)).foregroundStyle(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).ink)
       .accessibilityAddTraits(.isHeader).accessibilityFocused($titleFocused)
   }
   @ViewBuilder private var badge: some View {
     if local {
       HStack(spacing: 4) {
-        CalendarTactileGlyph(.localLock, ink: CalendarWarmPalette(dark: scheme == .dark).muted).frame(width: 11, height: 11).accessibilityHidden(true)
+        CalendarTactileGlyph(.localLock, ink: CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).muted).frame(width: 11, height: 11).accessibilityHidden(true)
         Text("Local-First")
-      }.font(.caption2).foregroundStyle(CalendarWarmPalette(dark: scheme == .dark).muted)
+      }.font(.caption2).foregroundStyle(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).muted)
         .padding(.vertical, 4).padding(.horizontal, 6)
-        .background(CalendarWarmPalette(dark: scheme == .dark).line.opacity(0.55), in: Capsule())
+        .background(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).line.opacity(0.55), in: Capsule())
     }
   }
 }
@@ -5527,9 +5644,11 @@ private struct CalendarDurationChoices: View {
   let cancel: () -> Void
   let choose: (Int) -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @AccessibilityFocusState private var titleFocused: Bool
   var body: some View {
-    let palette = CalendarWarmPalette(dark: scheme == .dark)
+    let palette = CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme)
     VStack(alignment: .leading, spacing: 10) {
       Text("Default Event Duration")
         .font(.headline.weight(.bold)).foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
@@ -5562,11 +5681,13 @@ private struct CalendarWarmOption: View {
   var selected: Bool? = nil
   let action: () -> Void
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   var body: some View {
-    let palette = CalendarWarmPalette(dark: scheme == .dark)
+    let palette = CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme)
     let iconInk: Color = switch icon {
     case .focusSet: palette.focus
-    default: palette.cobalt
+    default: palette.accentInk
     }
     Button(action: action) {
       HStack(spacing: 8) {
@@ -5582,7 +5703,7 @@ private struct CalendarWarmOption: View {
           CalendarTactileGlyph(.plus, ink: palette.muted)
             .frame(width: 14, height: 14).accessibilityHidden(true)
         } else if selected == true {
-          CalendarTactileGlyph(.check, ink: palette.cobalt)
+          CalendarTactileGlyph(.check, ink: palette.accentInk)
             .frame(width: 15, height: 15).accessibilityHidden(true)
         } else {
           Color.clear.frame(width: 15, height: 15).accessibilityHidden(true)
@@ -5598,8 +5719,10 @@ private struct CalendarWarmOption: View {
 private struct CalendarWarmRowStyle: ButtonStyle {
   var selected = false
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   func makeBody(configuration: Configuration) -> some View {
-    let palette = CalendarWarmPalette(dark: scheme == .dark)
+    let palette = CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme)
     configuration.label
       .font(.subheadline.weight(.medium))
       .foregroundStyle(configuration.role == .destructive ? palette.destructiveInk : palette.ink)
@@ -5614,13 +5737,16 @@ private struct CalendarWarmRowStyle: ButtonStyle {
 
 private struct CalendarWarmConfirmationStyle: ButtonStyle {
   @Environment(\.isEnabled) private var enabled
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.font(.subheadline.weight(.semibold))
       .foregroundStyle(Color.white)
       .frame(maxWidth: .infinity, minHeight: 44)
       .padding(.horizontal, 6)
       .background((configuration.role == .destructive ? Color(red: 0.66, green: 0.12, blue: 0.14)
-                   : CalendarWarmPalette(dark: false).action).opacity(configuration.isPressed ? 0.78 : 1),
+                   : CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).action).opacity(configuration.isPressed ? 0.78 : 1),
                   in: RoundedRectangle(cornerRadius: 9))
       .opacity(enabled ? 1 : 0.45)
       .contentShape(Rectangle())
@@ -5629,11 +5755,13 @@ private struct CalendarWarmConfirmationStyle: ButtonStyle {
 
 private struct CalendarWarmCancel: View {
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   var title: String = "Cancel"
   let action: () -> Void
   var body: some View {
     Button(role: .cancel, action: action) {
-      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(CalendarWarmPalette(dark: scheme == .dark).muted)
+      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(CalendarThemePalette(dark: (savedAppearance ?? scheme) == .dark, accent: accentTheme).muted)
         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
     }.buttonStyle(.plain)
   }
@@ -5819,9 +5947,11 @@ private struct CalendarAccountPanel: View {
   @State private var browserFailure: String?
   @Environment(\.openURL) private var openURL
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.calendarAppearanceOverride) private var savedAppearance
+  @Environment(\.calendarAccentTheme) private var accentTheme
   @Environment(\.dynamicTypeSize) private var typeSize
 
-  private var palette: CalendarWarmPalette { .init(dark: scheme == .dark) }
+  private var palette: CalendarThemePalette { .init(dark: (book.preferredScheme ?? savedAppearance ?? scheme) == .dark, accent: book.workspace.preferences.visibleAccentTheme) }
   private var visibleCount: Int { book.visibleKeys.intersection(Set(book.calendarChoices.map(\.id))).count }
   private var dataStatus: String {
     if let issue = book.workspaceError { return issue }
@@ -5845,10 +5975,9 @@ private struct CalendarAccountPanel: View {
 
   private var browserAction: OpenURLAction {
     #if DEBUG && targetEnvironment(simulator)
-    // An isolated fixture can reject the handoff without accessing a website.
+    // Isolated simulator fixtures never access account websites.
     let fixture = ProcessInfo.processInfo.environment
-    if let rawFixture = fixture["GRAPSEE_CALENDAR_UI_FIXTURE"], UUID(uuidString: rawFixture) != nil,
-       fixture["GRAPSEE_CALENDAR_REJECT_ACCOUNT_BROWSER"] == "1" {
+    if let rawFixture = fixture["GRAPSEE_CALENDAR_UI_FIXTURE"], UUID(uuidString: rawFixture) != nil {
       return OpenURLAction { _ in .discarded }
     }
     #endif
@@ -5890,8 +6019,8 @@ private struct CalendarAccountPanel: View {
           panel {
             HStack(alignment: .top, spacing: 10) {
               Image(systemName: "person.crop.circle").font(.system(size: 21, weight: .medium))
-                .foregroundStyle(palette.cobalt).frame(width: 34, height: 36)
-                .background(palette.cobalt.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(palette.accentInk).frame(width: 34, height: 36)
+                .background(palette.accentInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
               VStack(alignment: .leading, spacing: 4) {
                 Text(native.status == .linked ? "Grapsee identity linked" :
@@ -5957,9 +6086,18 @@ private struct CalendarAccountPanel: View {
         }.padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 20)
       }.disabled(native.busy)
     }
-    .background(palette.tile.ignoresSafeArea())
+    .background(palette.page.ignoresSafeArea())
     .background(CalendarAccountWindowReader { window in native.attach(window: window) }.frame(width: 0, height: 0))
     .onChange(of: accountScenePhase) { phase in if phase == .active { native.refresh() } }
+    .task {
+      // Read local secure session status while this panel is visible; never
+      // perform discovery or a network refresh. Task cancellation ends polling.
+      while !Task.isCancelled {
+        do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { break }
+        guard !Task.isCancelled else { break }
+        if accountScenePhase == .active { native.refresh() }
+      }
+    }
     .calendarOverlay(confirmingUnlink, close: { confirmingUnlink = false }) {
       CalendarWarmCard(title: "Disconnect Calendar?",
         subtitle: "This removes Calendar identity locally and requests revocation from Grapsee. All events, templates and settings remain. If remote revocation fails, retry when online.",
@@ -5982,6 +6120,9 @@ private struct CalendarAccountPanel: View {
     .calendarOverlay(showingExport, height: 470, close: { showingExport = false }) {
       CalendarExportSheet(events: book.events, book: book, close: { showingExport = false })
     }
+    .environment(\.calendarAccentTheme, book.workspace.preferences.visibleAccentTheme)
+    .environment(\.calendarAppearanceOverride, book.preferredScheme)
+    .environment(\.colorScheme, book.preferredScheme ?? scheme)
   }
 
   @ViewBuilder private var nativeActionRow: some View {
@@ -6018,7 +6159,7 @@ private struct CalendarAccountPanel: View {
   private func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
     VStack(spacing: 0, content: content)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(palette.base, in: RoundedRectangle(cornerRadius: 10))
+      .background(palette.tile, in: RoundedRectangle(cornerRadius: 10))
       .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(palette.line, lineWidth: 0.65).allowsHitTesting(false) }
   }
 

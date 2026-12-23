@@ -284,6 +284,59 @@ final class CalendarCoreTests: XCTestCase {
     }
   }
 
+  func testFarFutureAndSparseSeriesStayDiscoverableWithoutExpandingAllFutureDates() throws {
+    let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+    let start = try XCTUnwrap(Days.date("2027-01-12"))
+    let end = try XCTUnwrap(Days.date("2028-01-12"))
+    var far = event("Far future", day: "2040-01-12", s: 600, e: 660)
+    far.repeatRule = EventRepeatRule(frequency: .yearly, interval: 5)
+    var sparse = event("Sparse", day: "2026-01-12", s: 600, e: 660)
+    sparse.repeatRule = EventRepeatRule(frequency: .yearly, interval: 5, count: 2)
+    XCTAssertTrue(CalendarOccurrence.visible([far, sparse], start: start, end: end, viewingZone: utc).isEmpty)
+    let visible = CalendarOccurrence.visible([far, sparse], start: start, end: end, viewingZone: utc, keepFutureOneOffs: true, keepFutureSeries: true)
+    XCTAssertEqual(visible.map(\.day), ["2031-01-12", "2040-01-12"])
+    XCTAssertEqual(Set(visible.map(\.id)), Set([far.id, sparse.id]))
+    sparse.repeatRule?.count = 1
+    XCTAssertTrue(CalendarOccurrence.visible([sparse], start: start, end: end, viewingZone: utc, keepFutureSeries: true).isEmpty)
+  }
+
+  func testSparseLeapYearSeriesAndSupportedDateBounds() throws {
+    let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+    let start = try XCTUnwrap(Days.date("2099-03-01"))
+    let end = try XCTUnwrap(Days.date("2100-12-31"))
+    var leap = event("Leap anniversary", day: "2096-02-29", s: 600, e: 660)
+    leap.repeatRule = EventRepeatRule(frequency: .yearly)
+    let beyond = try XCTUnwrap(Days.calendar.date(byAdding: .year, value: 8, to: end))
+    XCTAssertTrue(CalendarOccurrence.visible([leap], start: start, end: beyond, viewingZone: utc, keepFutureSeries: true).isEmpty)
+    var daily = event("Daily", day: "2100-12-31", s: 600, e: 660)
+    daily.repeatRule = EventRepeatRule(frequency: .daily)
+    XCTAssertEqual(CalendarOccurrence.visible([daily], start: start, end: beyond, viewingZone: utc, keepFutureSeries: true).map(\.day), ["2100-12-31"])
+  }
+
+  func testSeriesConflictFindsLaterOccurrenceAndRespectsCountAndIdentity() throws {
+    let today = try XCTUnwrap(Days.date("2027-01-12"))
+    let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+    var draft = event("Series", day: "2027-01-12", s: 540, e: 600)
+    draft.repeatRule = EventRepeatRule(frequency: .daily, count: 3)
+    let later = event("Later", day: "2027-01-14", s: 570, e: 630)
+    let beyond = event("Beyond count", day: "2027-01-15", s: 540, e: 600)
+    XCTAssertEqual(CalendarAvailability.firstConflictDay(draft, among: [later, draft], today: today, viewingZone: utc), "2027-01-14")
+    XCTAssertNil(CalendarAvailability.firstConflictDay(draft, among: [beyond, draft], today: today, viewingZone: utc))
+    XCTAssertNil(CalendarAvailability.firstConflictDay(draft, among: [draft], today: today, viewingZone: utc))
+  }
+
+  func testQuickAddDefaultZoneAppliesOnlyToTimedAndRejectsDSTGap() throws {
+    let today = try XCTUnwrap(Days.date("2027-03-14"))
+    let timed = try LocalQuickAdd.parse("Meeting at 10am", today: today, on: today,
+      defaultDuration: 60, defaultCategory: .general, defaultTimeZoneID: "America/New_York")
+    XCTAssertEqual(timed.timeZoneID, "America/New_York")
+    let allDay = try LocalQuickAdd.parse("All-day Workshop", today: today, on: today,
+      defaultDuration: 60, defaultCategory: .general, defaultTimeZoneID: "America/New_York")
+    XCTAssertNil(allDay.timeZoneID)
+    XCTAssertThrowsError(try LocalQuickAdd.parse("Meeting at 2:30am", today: today, on: today,
+      defaultDuration: 60, defaultCategory: .general, defaultTimeZoneID: "America/New_York"))
+  }
+
   func testAvailabilityUsesActualOverlapAndSkipsSameID() throws {
     let target = event("Draft", day: "2027-01-12", s: 540, e: 600)
     let first = event("Prior", day: "2027-01-12", s: 510, e: 555)
@@ -486,4 +539,45 @@ final class CalendarCoreTests: XCTestCase {
     _ = try store.record([valid], at: try XCTUnwrap(Days.date("2027-01-03")))
     XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
   }
+  func testEventRecoveryPreservesContentAndLiveCustomCalendars() throws {
+    let existingCalendar = UUID()
+    var retained = event("Current calendar")
+    retained.calendarID = existingCalendar
+    var orphaned = event("Deleted calendar")
+    orphaned.calendarID = UUID()
+    orphaned.category = .personal
+    orphaned.notes = "Private local note"
+    let recovered = CalendarEventRecovery.remap([retained, orphaned], allowedCalendars: [existingCalendar])
+    XCTAssertEqual(recovered[0], retained)
+    var expected = orphaned; expected.calendarID = nil
+    XCTAssertEqual(recovered[1], expected)
+    XCTAssertEqual(recovered[1].displayCategory, .personal)
+    XCTAssertNil(recovered[1].calendarID)
+    XCTAssertNotNil(orphaned.calendarID)
+  }
+
+  func testEventRecoveryRechecksConcurrentIDsAndCalendarRemoval() throws {
+    var incoming = event("Incoming")
+    incoming.calendarID = UUID()
+    let nowPresent = event("Already present")
+    let new = CalendarEventRecovery.newEntries([incoming, nowPresent],
+      existing: [nowPresent], allowedCalendars: [])
+    XCTAssertEqual(new.map(\.id), [incoming.id])
+    XCTAssertNil(new.first?.calendarID)
+    XCTAssertTrue(CalendarEventRecovery.newEntries([nowPresent], existing: [nowPresent],
+      allowedCalendars: []).isEmpty)
+  }
+
+  func testSavedFilesDistinguishMissingFromCorruption() throws {
+    let missing = tempFile()
+    XCTAssertEqual(try missing.read(), [])
+    let workspace = CalendarWorkspaceFile(url: missing.url.deletingLastPathComponent().appendingPathComponent("workspace.json"))
+    XCTAssertEqual(try workspace.read(), CalendarWorkspace())
+    try FileManager.default.createDirectory(at: missing.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("damaged".utf8).write(to: missing.url)
+    try Data("damaged".utf8).write(to: workspace.url)
+    XCTAssertThrowsError(try missing.read())
+    XCTAssertThrowsError(try workspace.read())
+  }
+
 }

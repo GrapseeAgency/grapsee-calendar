@@ -49,6 +49,10 @@ final class CalendarIdentityTests: XCTestCase {
   @MainActor
   func testMalformedOrUntrustedCallbackNeverExchangesCode() async throws {
     let attacks = [
+      "https://app.example.test/callback?code=fixture-code&state=fixture-state",
+      "https://app.example.test/callback?code=fixture-code&state=fixture-state&iss=https%3A%2F%2Fid.example.test&extra=ignored",
+      "https://app.example.test/callback?code=fixture-code&state=fixture-state&iss=https%3A%2F%2Fwrong.example.test",
+      "https://app.example.test/callback?code=abc&state=fixture-state&iss=https%3A%2F%2Fid.example.test",
       "https://app.example.test/callback?code=abc&state=wrong",
       "https://app.example.test/callback?code=abc&state=fixture-state&state=fixture-state",
       "https://app.example.test/callback?code=abc&state=fixture-state#unexpected",
@@ -71,6 +75,8 @@ final class CalendarIdentityTests: XCTestCase {
   @MainActor
   func testDiscoveryRejectsWrongIssuerForeignEndpointAndMissingPublicRevocation() async throws {
     let changes = [
+      (#""authorization_response_iss_parameter_supported":true"#, #""authorization_response_iss_parameter_supported":false"#, false),
+      (#""grant_types_supported":["authorization_code"]"#, #""grant_types_supported":["refresh_token"]"#, false),
       ("https://id.example.test", "https://other.example.test", true),
       ("https://id.example.test/api/auth/oauth/token", "https://other.example.test/api/auth/oauth/token", false),
       ("https://id.example.test/api/auth/oauth/revoke", "https://id.example.test/unrelated", false),
@@ -102,6 +108,21 @@ final class CalendarIdentityTests: XCTestCase {
       catch { XCTAssertEqual(error as? IdentityError, reason == "scope" ? .response : .claims) }
       XCTAssertEqual(try test.identity.state(), .guest)
       XCTAssertEqual(test.transport.posts.count, 1) // no unverified-token forwarding
+    }
+  }
+
+  @MainActor
+  func testAccessTokenExpiryBoundsLocalSession() async throws {
+    let test = try Fixture()
+    test.transport.expiresIn = 90
+    let label = try await test.identity.signIn()
+    XCTAssertEqual(label.validUntil, Date(timeIntervalSince1970: 1_700_000_090))
+    for invalid in [0, -1, 86401] {
+      let fixture = try Fixture()
+      fixture.transport.expiresIn = invalid
+      do { _ = try await fixture.identity.signIn(); XCTFail("Invalid bearer expiry accepted") }
+      catch { XCTAssertEqual(error as? IdentityError, .response) }
+      XCTAssertEqual(try fixture.identity.state(), .guest)
     }
   }
 
@@ -195,7 +216,7 @@ final class CalendarIdentityTests: XCTestCase {
     opened.append(url); callbacks.append(callback)
     if cancel { throw IdentityError.browserCancelled }
     if let override { return override }
-    return try XCTUnwrap(URL(string: callback.absoluteString + "?code=fixture-code&state=fixture-state"))
+    return try XCTUnwrap(URL(string: callback.absoluteString + "?code=fixture-code&state=fixture-state&iss=https%3A%2F%2Fid.example.test"))
   }
 }
 
@@ -209,12 +230,13 @@ final class CalendarIdentityTests: XCTestCase {
    "token_endpoint":"https://id.example.test/api/auth/oauth/token","jwks_uri":"https://id.example.test/.well-known/jwks.json",
    "revocation_endpoint":"https://id.example.test/api/auth/oauth/revoke",
    "end_session_endpoint":"https://id.example.test/api/auth/oauth/logout",
-   "response_types_supported":["code"],"code_challenge_methods_supported":["S256"],
+   "authorization_response_iss_parameter_supported":true,"grant_types_supported":["authorization_code"],"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],
    "token_endpoint_auth_methods_supported":["none"],"revocation_endpoint_auth_methods_supported":["none"],
    "id_token_signing_alg_values_supported":["RS256"],"scopes_supported":["openid"]}
   """
   var fetched = [URL]()
   var refreshToken: String?
+  var expiresIn = 1200
   func get(_ url: URL) async throws -> Data {
     fetched.append(url)
     if url.path == "/.well-known/jwks.json" { return Data("fixture-jwks".utf8) }
@@ -223,7 +245,7 @@ final class CalendarIdentityTests: XCTestCase {
   func post(_ url: URL, fields: [String: String], expectsJSON: Bool) async throws -> Data {
     posts.append((url.path, fields))
     if url.path == "/api/auth/oauth/token" {
-      var fields = ["id_token": "fictional-id", "access_token": "fictional-access", "token_type": "Bearer", "scope": scope]
+      var fields: [String: Any] = ["expires_in": expiresIn, "id_token": "fictional-id", "access_token": "fictional-access", "token_type": "Bearer", "scope": scope]
       if let refreshToken { fields["refresh_token"] = refreshToken }
       return try JSONSerialization.data(withJSONObject: fields)
     }

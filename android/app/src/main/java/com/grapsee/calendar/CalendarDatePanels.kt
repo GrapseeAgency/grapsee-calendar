@@ -330,8 +330,10 @@ internal fun CalendarDateTimePanel(
     date: LocalDate, start: Int, end: Int, allDay: Boolean, selectEnd: Boolean, clock24: Boolean,
     startsSunday: Boolean, existing: List<Entry>, editingId: String?, onClose: () -> Unit,
     onDone: (LocalDate, Int, Int, Boolean) -> Unit,
+    draftZoneId: String? = null,
 ) {
     val paper = datePaper()
+    val deviceZone = LocalCalendarDisplayZone.current
     val locale = Locale.getDefault()
     var selectedDate by rememberSaveable(date) { mutableStateOf(date.toString()) }
     var monthKey by rememberSaveable(date) { mutableStateOf(YearMonth.from(date).toString()) }
@@ -401,8 +403,11 @@ internal fun CalendarDateTimePanel(
     fun nextFree() {
         if (!syncActive()) return
         val duration = (endDraft - startDraft).takeIf { it > 0 } ?: 60
-        val occupied = calendarDatePanelOccupancy(existing, activeDate, editingId)
-        val candidate = findCalendarDatePanelSlot(startDraft, duration, occupied)
+        if (allDayDraft) {
+            issue = "Turn off All-day to find a timed opening."
+            return
+        }
+        val candidate = calendarNextTimedOpening(existing, activeDate, startDraft, duration, editingId, draftZoneId, deviceZone)
         if (candidate == null) issue = "No remaining free slot of ${readableMins(duration)} on this date."
         else useInterval(candidate, duration)
     }
@@ -543,28 +548,6 @@ private fun twoDigits(value: Int) = "%02d".format(Locale.ROOT, value)
 private fun timeHour(time: Int, clock24: Boolean): String {
     val hour = time.coerceIn(0, 1439) / 60
     return if (clock24) twoDigits(hour) else (hour % 12).let { if (it == 0) 12 else it }.toString()
-}
-
-private fun calendarDatePanelOccupancy(existing: List<Entry>, date: LocalDate, editingId: String?): List<Entry> {
-    val others = existing.filterNot { it.id == editingId }
-    val stored = others.filter { it.occurrenceDay == null }
-    val expanded = occurrencesBetween(stored, date, date)
-    val supplied = others.filter { it.occurrenceDay == date }
-    return (expanded + supplied).distinctBy { it.occurrenceKey }
-}
-
-/** Events have no free/busy override; conservatively treat local all-day records as occupied. */
-internal fun findCalendarDatePanelSlot(after: Int, duration: Int, occupied: List<Entry>): Int? {
-    if (after !in 0..1439 || duration !in 1..1439 || occupied.any { it.start == null }) return null
-    var at = (after / 15 + 1) * 15
-    val sorted = occupied.sortedBy { it.start }
-    while (at + duration <= 1439) {
-        val conflicts = sorted.filter { requireNotNull(it.start) < at + duration && requireNotNull(it.end) > at }
-        if (conflicts.isEmpty()) return at
-        val through = conflicts.maxOf { requireNotNull(it.end) }
-        at = ((through + 14) / 15) * 15
-    }
-    return null
 }
 
 @Composable

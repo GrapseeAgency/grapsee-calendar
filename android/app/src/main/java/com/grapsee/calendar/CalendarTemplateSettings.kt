@@ -445,7 +445,7 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
         dismissButton=if(recentCount>0){{TactileAction("Cancel",{choose=""})}} else null)
     if(choose=="about")TactileModal(onDismissRequest={choose=""}){
         TactileHeader("Grapsee Calendar",versionLabel,"Local-First")
-        Text("A native calendar for planning and organizing events. Calendar stores events and preferences on this device. It does not connect to a Grapsee cloud or external accounts.",color=TactileMuted,fontSize=13.sp,lineHeight=18.sp)
+        Text("A native calendar for planning and organizing events. Calendar stores events and preferences on this device. No cloud or event synchronization. Optional verified Grapsee identity linking requires your choice and a configured service; it never moves your calendar data.",color=TactileMuted,fontSize=13.sp,lineHeight=18.sp)
         TactileOption("Local-First & Offline Status","Inspect device storage and local data verification",glyph=TactileGlyph.Offline,onClick={choose="";onOffline()})
         TactileFooter(dismiss={TactileAction("Close",{choose=""})})
     }

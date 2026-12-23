@@ -25,7 +25,10 @@ private const val SNOOZE_ACTION = "com.grapsee.calendar.SNOOZE_NOTICE"
 
 internal fun noticePermissionGranted(context: Context): Boolean =
     (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
-        context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        context.getSystemService(NotificationManager::class.java).let { manager ->
+            manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(CALENDAR_NOTICE_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
 
 internal fun ensureCalendarNoticeChannel(context: Context) {
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -207,7 +210,7 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
             val notificationManager = context.getSystemService(NotificationManager::class.java)
             if (intent.action == SNOOZE_ACTION) {
                 if (!record.delivered) return
-                val due = Instant.ofEpochMilli(now.plusSeconds(store.getInt("snooze", 5).coerceIn(1, 60) * 60L).toEpochMilli())
+                val due = Instant.ofEpochMilli(now.plusSeconds(normalizedSnoozeMinutes(store.getInt("snooze", 5)) * 60L).toEpochMilli())
                 if (quietAt(noticeMinute(due,localZone), q1, q2)) {
                     notificationManager.cancel(token,1)
                     return
@@ -228,7 +231,7 @@ class CalendarNoticeReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val snooze = PendingIntent.getBroadcast(context, 0, noticeIntent(context, token, SNOOZE_ACTION).putExtra("title", title).putExtra("due", intentDue),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val minutes = store.getInt("snooze", 5)
+            val minutes = normalizedSnoozeMinutes(store.getInt("snooze", 5))
             val notification = Notification.Builder(context, CALENDAR_NOTICE_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(title)

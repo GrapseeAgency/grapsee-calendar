@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import XCTest
 
 final class CalendarJourneyUITests: XCTestCase {
@@ -532,6 +533,77 @@ final class CalendarJourneyUITests: XCTestCase {
     assertWorkspace("Settings", in: app)
     XCTAssertTrue(app.buttons["calendar.settings.duration"].exists)
     captureTimeline("calendar-settings-reference-ios")
+  }
+
+  @MainActor
+  func testSharedDarkHomeProfileAndDurationUseOneSurfacePalette() throws {
+    let app = launchEditorReference(UUID())
+    app.buttons["calendar.profile.open"].tap()
+    let appearance = app.buttons["calendar.profile.appearance"]
+    XCTAssertTrue(appearance.waitForExistence(timeout: 8))
+    appearance.tap()
+    let theme = app.buttons["calendar.settings.theme"]
+    XCTAssertTrue(theme.waitForExistence(timeout: 8))
+    theme.tap()
+    app.buttons["Dark"].tap()
+    let accent = app.buttons["calendar.settings.accent"]
+    XCTAssertTrue(accent.waitForExistence(timeout: 8))
+    accent.tap()
+    app.buttons["Forest"].tap()
+    XCTAssertEqual(accent.value as? String, "Forest")
+    app.buttons["calendar.panel.done"].tap()
+    let profileBack = app.buttons["calendar.profile.back"]
+    XCTAssertTrue(profileBack.waitForExistence(timeout: 8))
+    profileBack.tap()
+
+    let avatar = app.buttons["calendar.profile.open"]
+    XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+    let home = try sampleScreenPixel(in: app, x: app.frame.minX + 5, y: avatar.frame.midY)
+    XCTAssertLessThan(home.max() ?? 255, 60)
+    XCTAssertLessThanOrEqual((home.max() ?? 255) - (home.min() ?? 0), 3)
+    captureTimeline("calendar-shared-dark-home-ios")
+    avatar.tap()
+    XCTAssertTrue(profileBack.waitForExistence(timeout: 8))
+    let profile = try sampleScreenPixel(in: app, x: profileBack.frame.minX - 3, y: profileBack.frame.midY)
+    XCTAssertTrue(zip(home, profile).allSatisfy { abs($0.0 - $0.1) <= 5 },
+                  "Home and profile must use the same dark base; Home=\(home), Account=\(profile)")
+    captureTimeline("calendar-shared-dark-profile-ios")
+
+    let settings = app.buttons["calendar.profile.settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 8))
+    settings.tap()
+    let duration = app.buttons["calendar.settings.duration"]
+    XCTAssertTrue(duration.waitForExistence(timeout: 8))
+    if !duration.isHittable { app.scrollViews.firstMatch.swipeDown() }
+    duration.tap()
+    let cancel = app.buttons["calendar.duration.cancel"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    let overlay = try sampleScreenPixel(in: app, x: cancel.frame.minX - 5, y: cancel.frame.midY)
+    XCTAssertTrue(zip(home, overlay).allSatisfy { abs($0.0 - $0.1) <= 5 },
+                  "Modal padding must use the same dark base; Home=\(home), Modal=\(overlay)")
+    captureTimeline("calendar-shared-dark-duration-ios")
+    cancel.tap()
+  }
+
+  @MainActor
+  private func sampleScreenPixel(in app: XCUIApplication, x: CGFloat, y: CGFloat) throws -> [Int] {
+    let bytes = XCUIScreen.main.screenshot().pngRepresentation
+    let source = try XCTUnwrap(CGImageSourceCreateWithData(bytes as CFData, nil))
+    let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let frame = app.frame
+    let px = CGFloat(image.width) * (x - frame.minX) / frame.width
+    let py = CGFloat(image.height) * (y - frame.minY) / frame.height
+    let crop = try XCTUnwrap(image.cropping(to: CGRect(x: floor(px), y: floor(py), width: 1, height: 1)))
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let decoded = pixel.withUnsafeMutableBytes { bytes -> Bool in
+      guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      return true
+    }
+    XCTAssertTrue(decoded)
+    return pixel.prefix(3).map(Int.init)
   }
 
   @MainActor
