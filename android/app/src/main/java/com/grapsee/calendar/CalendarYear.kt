@@ -3,6 +3,8 @@ package com.grapsee.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,15 +62,15 @@ internal fun CalendarYear(
         val scale = (maxWidth.value / 390f).coerceIn(0.93f, 1.18f)
         val dayRowHeight = (16.8f * scale * fontScale.coerceAtLeast(1f)).dp
         val daySymbol = weekColumns.map { it.getDisplayName(TextStyle.NARROW_STANDALONE, locale) }
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Column(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 15.dp, bottom = 12.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 15.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp),
             ) {
                 (1..12).toList().chunked(columns).forEach { months ->
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
                         months.forEach { number ->

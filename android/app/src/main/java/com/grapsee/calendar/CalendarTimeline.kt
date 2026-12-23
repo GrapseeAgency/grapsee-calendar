@@ -18,8 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -61,9 +65,9 @@ private fun tint(category: EventCategory, dark: Boolean): CardColors = if (dark)
     }
 } else {
     when (category) {
-        EventCategory.WORK -> CardColors(Color(0xffeaf2ff), Color(0xffc4d1ec), Color(0xff3564ce), Color(0xff25488e), Color(0xffdce8fc))
-        EventCategory.PERSONAL -> CardColors(Color(0xffeefaf3), Color(0xffc4ded0), Color(0xff299b6b), Color(0xff216d4e), Color(0xffdcf3e7))
-        EventCategory.FOCUS -> CardColors(Color(0xfff6effc), Color(0xffdfcbed), Color(0xff8544ca), Color(0xff63358e), Color(0xffeee1fb))
+        EventCategory.WORK -> CardColors(Color(0xffeef5ff), Color(0xffc4d1ec), Color(0xff3564ce), Color(0xff25488e), Color(0xffdce8fc))
+        EventCategory.PERSONAL -> CardColors(Color(0xfff0fbf3), Color(0xffc4ded0), Color(0xff299b6b), Color(0xff216d4e), Color(0xffdcf3e7))
+        EventCategory.FOCUS -> CardColors(Color(0xfffaf4fe), Color(0xffdfcbed), Color(0xff8544ca), Color(0xff63358e), Color(0xffeee1fb))
         EventCategory.GENERAL -> CardColors(Color(0xfff1f1ef), Color(0xffd7d7d2), Color(0xff777971), Color(0xff464840), Color(0xffe8e8e4))
     }
 }
@@ -157,7 +161,8 @@ internal fun CalendarTimeline(
         val fontScale = LocalDensity.current.fontScale
         val hour = (47.6f * scale * if (fontScale > 1.25f) 1.13f else 1f).dp
         val density = LocalDensity.current
-        val startInset = 13.dp
+        // Reference: the bare Day ruler opens lower than the multi-date ruler.
+        val startInset = ((if (singleDay) 21f else 13f) * scale).dp
         val contentHeight = startInset + hour * 24 + 52.dp
         LaunchedEffect(dates, resetMarker) {
             scroll.scrollTo(with(density) { (hour * 8).roundToPx() })
@@ -284,7 +289,15 @@ internal fun CalendarTimeline(
                                     Box(
                                         Modifier.offset(x = left + 2.dp, y = startInset + hour * (end / 60f) + 4.dp)
                                             .width(laneWidth - 16.dp).height(20.dp).clip(shape)
-                                            .border(0.75.dp, colors.line, shape)
+                                            .drawBehind {
+                                                drawRoundRect(
+                                                    color = colors.line,
+                                                    cornerRadius = CornerRadius(8.dp.toPx()),
+                                                    style = Stroke(0.75.dp.toPx(), pathEffect = PathEffect.dashPathEffect(
+                                                        floatArrayOf(3.dp.toPx(), 2.5.dp.toPx())
+                                                    )),
+                                                )
+                                            }
                                             .clickable(role = Role.Button) { onNewAt(date, end) }
                                             .testTag("timeline-gap-slot-$date-$end")
                                             .padding(horizontal = 7.dp),
