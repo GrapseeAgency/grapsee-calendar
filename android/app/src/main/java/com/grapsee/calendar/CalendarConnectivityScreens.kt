@@ -256,36 +256,41 @@ internal fun CalendarLinksScreen(prefs:CalendarLinkPreferences,events:List<Entry
     if(chooser=="video"||chooser=="map"){
         val options=if(chooser=="video")videoOptions else mapOptions
         val current=if(chooser=="video")draft.videoProvider else draft.mapProvider
-        AlertDialog(onDismissRequest={chooser=""},title={Text(if(chooser=="video")"Default Video Provider" else "Default Map Provider")},
-            text={Column{options.forEach{(key,label)->
-                Row(Modifier.fillMaxWidth().clickable{
-                    draft=if(chooser=="video")draft.copy(videoProvider=key) else draft.copy(mapProvider=key)
-                    chooser=""
-                }.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                    RadioButton(selected=key==current,onClick=null);Spacer(Modifier.width(10.dp));Text(label)
+        TactileModal(onDismissRequest={chooser=""}){
+            TactileHeader(if(chooser=="video")"Default Video Provider" else "Default Map Provider","Choose your preferred provider. No account is linked.")
+            Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+                options.forEach{(key,label)->
+                    TactileOption(label,glyph=TactileGlyph.Arrow,cue=TactileCue.Check,selected=key==current,onClick={
+                        draft=if(chooser=="video")draft.copy(videoProvider=key) else draft.copy(mapProvider=key)
+                        chooser=""
+                    })
                 }
-            }}},confirmButton={TextButton(onClick={chooser=""}){Text("Cancel")}})
+            }
+            TactileFooter(dismiss={TactileAction("Cancel",{chooser=""})})
+        }
     }
     if(chooser=="venues"){
-        AlertDialog(onDismissRequest={chooser=""},title={Text("Saved venues on this device")},
-            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+        TactileModal(onDismissRequest={chooser=""}){
+            TactileHeader("Saved venues on this device","No online address search, map tiles or traffic data are stored here.","Local-First")
+            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 if(venues.isEmpty())Text("Locations you save in events appear here.")
                 else venues.forEach{Text(it,Modifier.fillMaxWidth().padding(vertical=7.dp));HorizontalDivider()}
-                Text("No online address search, map tiles or traffic data are stored here.",Modifier.padding(top=8.dp),fontSize=12.sp)
-            }},
-            confirmButton={TextButton(onClick={chooser=""}){Text("Done")}},
-            dismissButton=if(draft.recentVenues.isNotEmpty()){{TextButton(onClick={chooser="clear"}){Text("Clear recent")}}} else null)
+            }
+            TactileFooter(dismiss=if(draft.recentVenues.isNotEmpty()){{TactileAction("Clear recent",{chooser="clear"},dangerous=true)}} else null,
+                confirm={TactileAction("Done",{chooser=""},primary=true)})
+        }
     }
     if(chooser=="clear"){
-        AlertDialog(onDismissRequest={chooser=""},title={Text("Clear recent venues?")},text={Text("Saved event locations remain in your events and can still appear in suggestions. This removes only the recent venue history.")},
-            confirmButton={TextButton(onClick={draft=draft.copy(recentVenues=emptyList());chooser=""}){Text("Clear recent")}},dismissButton={TextButton(onClick={chooser=""}){Text("Cancel")}})
+        TactileAlert(onDismissRequest={chooser=""},title={Text("Clear recent venues?")},text={Text("Saved event locations remain in your events and can still appear in suggestions. This removes only the recent venue history.")},
+            confirmButton={TactileAction("Clear recent",{draft=draft.copy(recentVenues=emptyList());chooser=""},dangerous=true)},dismissButton={TactileAction("Cancel",{chooser=""})})
     }
-    explanation?.let{(title,message)->AlertDialog(onDismissRequest={explanation=null},title={Text(title)},text={Text(message)},
-        confirmButton={TextButton(onClick={explanation=null}){Text("OK")}},
-        dismissButton=if(title=="Travel Time Estimates"){{TextButton(onClick={explanation=null;if(draft==prefs)onAlerts() else discard="alerts"}){Text("Alert settings")}}} else null)}
-    if(discard.isNotEmpty())AlertDialog(onDismissRequest={discard=""},title={Text("Discard changes?")},text={Text("Your location and video preferences have not been saved.")},confirmButton={TextButton(onClick={
+    explanation?.let{(title,message)->TactileAlert(onDismissRequest={explanation=null},title={Text(title)},text={Text(message)},
+        confirmButton={TactileAction("OK",{explanation=null},primary=true)},
+        dismissButton=if(title=="Travel Time Estimates"){{TactileAction("Alert settings",{explanation=null;if(draft==prefs)onAlerts() else discard="alerts"})}} else null)}
+    if(discard.isNotEmpty())TactileAlert(onDismissRequest={discard=""},title={Text("Discard changes?")},text={Text("Your location and video preferences have not been saved.")},confirmButton={TactileAction("Discard",{
         val route=discard;discard="";when(route){"quick"->onQuickAdd();"alerts"->onAlerts();else->onBack()}
-    }){Text("Discard")}},dismissButton={TextButton(onClick={discard=""}){Text("Keep editing")}})
+    },dangerous=true)},dismissButton={TactileAction("Keep editing",{discard=""})})
+
 }
 
 @Composable
@@ -346,5 +351,5 @@ internal fun CalendarOfflineScreen(workspace:CalendarWorkspace,events:List<Entry
         val safeBottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         Spacer(Modifier.height((20.dp-safeBottom).coerceIn(0.dp,20.dp)))
     }
-    explanation?.let{(title,message)->AlertDialog(onDismissRequest={explanation=null},title={Text(title)},text={Text(message)},confirmButton={TextButton(onClick={explanation=null}){Text("Done")}})}
+    explanation?.let{(title,message)->TactileAlert(onDismissRequest={explanation=null},title={Text(title)},text={Text(message)},confirmButton={TactileAction("Done",{explanation=null},primary=true)})}
 }

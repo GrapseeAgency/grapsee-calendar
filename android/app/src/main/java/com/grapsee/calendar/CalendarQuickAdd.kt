@@ -34,7 +34,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,9 +48,6 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.Month
@@ -223,11 +219,8 @@ private data class QuickColors(
     val background:Color,val field:Color,val preview:Color,val ink:Color,val muted:Color,val line:Color,val blue:Color,
     val whenTint:Color,val locationTint:Color,val tagTint:Color,val dateTint:Color
 )
-@Composable private fun quickColors()=if(calendarDarkTheme())
-    QuickColors(Color(0xFF272623),Color(0xFF33312E),Color(0xFF292721),Color(0xFFF0EFEA),Color(0xFFAAA7A0),Color(0xFF4C4841),
-        Color(0xFF2E63C6),Color(0xFF3A4D68),Color(0xFF5C4B35),Color(0xFF354A64),Color(0xFF393836))
-    else QuickColors(Color(0xFFFAF9F5),Color.White,Color(0xFFF8F5EE),Color(0xFF151714),Color(0xFF696760),Color(0xFFD3CFC5),
-        Color(0xFF245DC8),Color(0xFFD9E4F7),Color(0xFFF7EAC8),Color(0xFFDAE6F8),Color(0xFFF0EFED))
+private fun quickColors() = QuickColors(TactileIvory,Color.White,Color(0xFFF8F5EE),TactileInk,TactileMuted,TactileBorder,
+    TactileCobalt,Color(0xFFD9E4F7),Color(0xFFF7EAC8),Color(0xFFDAE6F8),Color(0xFFF0EFED))
 @Composable private fun QuickText(text:String,c:QuickColors,size:Int=12,bold:Boolean=false,muted:Boolean=false,modifier:Modifier=Modifier) =
     Text(text,modifier,color=if(muted)c.muted else c.ink,fontSize=size.sp,lineHeight=(size+3).sp,
         fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal)
@@ -342,22 +335,17 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
     val parsed=remember(text,today,selected,workspace){parseCalendarQuickAdd(text,today,selected,workspace,entryId)}
     val entry=parsed.entry
     fun create() { entry?.let(onCreate) }
-    val radius=RoundedCornerShape(12.dp)
     val hints=listOf("Lunch tomorrow at 1pm with a colleague","Gym every Mon, Wed, Fri 6pm #personal",
         "Deep Work 9-11am tomorrow /focus","All-day Flight to NYC Jan 24")
-    Dialog(onDismissRequest=onCancel,properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        val view=LocalView.current
-        SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(.02f) }
-        BoxWithConstraints(Modifier.fillMaxSize().imePadding(),contentAlignment=Alignment.TopCenter) {
+    TactileLayer(onDismissRequest=onCancel,bottom=false) {
             val fontScale=LocalDensity.current.fontScale
             val compact=maxHeight<550.dp || maxWidth>maxHeight || fontScale>1.2f
             // Header begins at screen-normalized y51 (native status inset plus 27dp).
             // Keep 10dp outer breathing room in short/keyboard/landscape; only content scrolls.
             val top=if(compact)8.dp else 27.dp
             val bodyMax=(maxHeight-top-12.dp).coerceAtLeast(94.dp)
-            Column(Modifier.padding(horizontal=13.dp).padding(top=top).widthIn(max=560.dp).fillMaxWidth()
-                .heightIn(max=bodyMax).shadow(2.dp,radius).clip(radius).background(c.background)
-                .border(.75.dp,c.line,radius).testTag("calendar-quick-add")
+            Column(Modifier.align(Alignment.TopCenter).padding(horizontal=13.dp).padding(top=top).widthIn(max=560.dp).fillMaxWidth()
+                .heightIn(max=bodyMax).tactileCard().testTag("calendar-quick-add")
                 .onPreviewKeyEvent { event ->
                     if(event.type==KeyEventType.KeyDown && event.key==Key.Escape){onCancel();true}
                     else if(event.type==KeyEventType.KeyDown && event.key==Key.Enter){create();true}else false
@@ -465,6 +453,5 @@ private fun quickEditorTransform(original:AnnotatedString,parsed:QuickParse,c:Qu
                     }
                 }
             }
-        }
     }
 }

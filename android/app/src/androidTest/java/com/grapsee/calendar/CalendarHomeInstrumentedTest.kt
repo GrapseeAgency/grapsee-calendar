@@ -218,6 +218,26 @@ class CalendarHomeInstrumentedTest {
             store.save(emptyList())
             MainActivity.storeProvider={Store(it,filename)}
             ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNodeWithContentDescription("Filter calendars").performClick()
+                fun showAddSheet() {
+                    compose.onNodeWithText("Add",substring=false).performClick()
+                    compose.onNodeWithText("Add to Calendars",substring=false).assertIsDisplayed()
+                    compose.onNodeWithText("Local-First",substring=false).assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-add-local").assertHasClickAction()
+                    compose.onNodeWithTag("calendar-add-focus").assertHasClickAction()
+                }
+                showAddSheet()
+                compose.onNodeWithTag("calendar-add-local").performClick()
+                compose.onNodeWithText("Calendar name",substring=false).assertIsDisplayed()
+                compose.onNodeWithText("Cancel",substring=false).performClick()
+                showAddSheet()
+                compose.onNodeWithTag("calendar-add-focus").performClick()
+                compose.onNodeWithTag("calendar-focus-editor-sheet").assertIsDisplayed()
+                compose.onNodeWithText("Cancel",substring=false).performClick()
+                showAddSheet()
+                compose.onNodeWithText("Cancel",substring=false).performClick()
+                compose.onNodeWithTag("calendars-back").performClick()
+                check(store.workspace.load(CalendarWorkspace()).calendars == CalendarWorkspace().calendars)
                 compose.onNodeWithContentDescription("Calendar settings").performClick()
                 compose.onNodeWithText("Location & Video Calls",substring=false).performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-links-settings").assertIsDisplayed()

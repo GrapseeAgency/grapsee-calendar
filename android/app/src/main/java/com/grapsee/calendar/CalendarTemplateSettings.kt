@@ -1,6 +1,5 @@
 package com.grapsee.calendar
 
-import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,7 +37,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -184,7 +181,7 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
         onChange(state.copy(templates=if(editing==null)state.templates+t else state.templates.map{if(it.id==t.id)t else it}))
         showEditor=false
     }
-    deleteTarget?.let { t -> AlertDialog(onDismissRequest={deleteTarget=null},title={Text("Delete template?")},text={Text(t.title)},confirmButton={TextButton(onClick={onChange(state.copy(templates=state.templates.filterNot{it.id==t.id}));deleteTarget=null}){Text("Delete")}},dismissButton={TextButton(onClick={deleteTarget=null}){Text("Cancel")}}) }
+    deleteTarget?.let { t -> TactileAlert(onDismissRequest={deleteTarget=null},title={Text("Delete template?")},text={Text(t.title)},confirmButton={TactileAction("Delete",{onChange(state.copy(templates=state.templates.filterNot{it.id==t.id}));deleteTarget=null},dangerous=true)},dismissButton={TactileAction("Cancel",{deleteTarget=null})}) }
 }
 
 @Composable private fun TemplateCard(t:CalendarTemplate,c:LibraryColors,emphasized:Boolean,onUse:()->Unit,onEdit:()->Unit,onCopy:()->Unit,onDelete:()->Unit){
@@ -203,11 +200,7 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
                 }
                 Box(Modifier.size(width=29.dp,height=23.dp).clickable{menu=true}.semantics{contentDescription="Template options"},contentAlignment=Alignment.Center){
                     LibraryGlyph("menu",c.secondary,Modifier.size(13.dp))
-                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                        DropdownMenuItem(text={Text("Edit")},onClick={menu=false;onEdit()})
-                        DropdownMenuItem(text={Text("Duplicate")},onClick={menu=false;onCopy()})
-                        DropdownMenuItem(text={Text("Delete")},onClick={menu=false;onDelete()})
-                    }
+
                 }
             }
             if(t.notes.isNotBlank() || t.url.isNotBlank()){
@@ -219,10 +212,16 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
             }
         }
     }
+    if(menu)TactileModal(onDismissRequest={menu=false}){
+        TactileHeader("Template options",t.title)
+        TactileOption("Edit",glyph=TactileGlyph.Edit,onClick={menu=false;onEdit()})
+        TactileOption("Duplicate",glyph=TactileGlyph.Add,cue=TactileCue.Add,onClick={menu=false;onCopy()})
+        TactileOption("Delete",glyph=TactileGlyph.Trash,onClick={menu=false;onDelete()})
+        TactileFooter(dismiss={TactileAction("Cancel",{menu=false})})
+    }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun TemplateEditor(existing:CalendarTemplate?,state:CalendarWorkspace,c:LibraryColors,onClose:()->Unit,onSave:(CalendarTemplate)->Unit){
-    val context=LocalContext.current
     var title by remember { mutableStateOf(existing?.title.orEmpty()) }
     var selected by remember { mutableStateOf(existing?.calendarId ?: state.defaultCalendarId) }
     var allDay by remember { mutableStateOf(existing!=null && existing.start==null) }
@@ -234,32 +233,40 @@ internal fun CalendarTemplatesScreen(state:CalendarWorkspace,onChange:(CalendarW
     var drop by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val bucket=state.calendars.firstOrNull{it.id==selected}
-    fun timePicker(m:Int,choose:(Int)->Unit){TimePickerDialog(context,{_,h,min->choose(h*60+min)},m/60,m%60,state.clock24).show()}
-    Dialog(onDismissRequest=onClose){
-        Column(Modifier.fillMaxWidth().heightIn(max=650.dp).clip(RoundedCornerShape(15.dp)).background(c.card)
-            .verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(if(existing==null)"New Template" else "Edit Template",fontSize=19.sp,fontWeight=FontWeight.SemiBold,color=c.ink)
+    var timeField by remember { mutableStateOf("") }
+    TactileModal(onDismissRequest=onClose){
+        TactileHeader(if(existing==null)"New Template" else "Edit Template","Reusable event details","Local-First")
+        Column(Modifier.fillMaxWidth().heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedTextField(title,{title=it.take(160)},label={Text("Title")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-            Box{
-                OutlinedButton(onClick={drop=true}){Text(bucket?.name ?: existing?.category?.label ?: "Calendar")}
-                DropdownMenu(drop,{drop=false}){state.calendars.forEach { b -> DropdownMenuItem(text={Text(b.name)},onClick={selected=b.id;drop=false}) }}
-            }
+            TactileOption("Calendar",bucket?.name ?: existing?.category?.label ?: "Calendar",glyph=TactileGlyph.Calendar,onClick={drop=true})
             Row(verticalAlignment=Alignment.CenterVertically){Text("All day",Modifier.weight(1f));Switch(allDay,{allDay=it})}
-            if(!allDay){ Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={timePicker(start){ start=it }}){Text("Start "+clockLabel(start))};OutlinedButton(onClick={timePicker(end){ end=it }}){Text("End "+clockLabel(end))}}}
+            if(!allDay){
+                TactileOption("Start",clockLabel(start),glyph=TactileGlyph.Clock,onClick={timeField="start"})
+                TactileOption("End",clockLabel(end),glyph=TactileGlyph.Clock,onClick={timeField="end"})
+            }
             OutlinedTextField(location,{location=it.take(500)},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(url,{url=it.take(1000)},label={Text("URL")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it.take(4000)},label={Text("Notes")},modifier=Modifier.fillMaxWidth(),minLines=2)
             if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
-            Row(Modifier.align(Alignment.End)){
-                TextButton(onClick=onClose){Text("Cancel")}
-                Button(onClick={
-                    if(title.trim().isEmpty())error="Enter a title."
-                    else if(!allDay && end<=start)error="End time must be later than start."
-                    else onSave(CalendarTemplate(id=existing?.id?:UUID.randomUUID().toString(),title=title.trim(),category=bucket?.category?:existing?.category?:EventCategory.GENERAL,start=if(allDay)null else start,end=if(allDay)null else end,location=location.trim(),notes=notes.trim(),url=url.trim(),calendarId=bucket?.id,uses=existing?.uses?:0))
-                }){Text("Save")}
-            }
         }
+        TactileFooter(dismiss={TactileAction("Cancel",onClose)},confirm={
+            TactileAction("Save",{
+                if(title.trim().isEmpty())error="Enter a title."
+                else if(!allDay && end<=start)error="End time must be later than start."
+                else onSave(CalendarTemplate(id=existing?.id?:UUID.randomUUID().toString(),title=title.trim(),category=bucket?.category?:existing?.category?:EventCategory.GENERAL,start=if(allDay)null else start,end=if(allDay)null else end,location=location.trim(),notes=notes.trim(),url=url.trim(),calendarId=bucket?.id,uses=existing?.uses?:0))
+            },primary=true)
+        })
     }
+    if(drop)TactileModal(onDismissRequest={drop=false}){
+        TactileHeader("Choose calendar")
+        Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            state.calendars.forEach{b->TactileOption(b.name,glyph=TactileGlyph.Calendar,cue=TactileCue.Check,selected=selected==b.id,onClick={selected=b.id;drop=false})}
+        }
+        TactileFooter(dismiss={TactileAction("Cancel",{drop=false})})
+    }
+    if(timeField.isNotEmpty())TactileTimePicker(initial=if(timeField=="start")start else end,clock24=state.clock24,
+        onDismissRequest={timeField=""},onConfirm={value->if(timeField=="start")start=value else end=value;timeField=""},title=if(timeField=="start")"Start time" else "End time")
+
 }
 @Composable
 internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,storageBytes:Long,onChange:(CalendarWorkspace)->Unit,onBack:()->Unit,onExportAll:()->Unit,onQuickAdd:()->Unit,onAlerts:()->Unit,onLinks:()->Unit,onShortcuts:()->Unit,onData:()->Unit,onOffline:()->Unit){
@@ -325,9 +332,15 @@ internal fun CalendarSettingsScreen(state:CalendarWorkspace,eventCount:Int,stora
             "calendar"->state.calendars.map { b -> b.name to {onChange(state.copy(defaultCalendarId=b.id))} }
             else->emptyList()
         }
-        AlertDialog(onDismissRequest={choose=""},title={Text(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";else->"Default Calendar"})},
-            text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){options.forEach{(label,apply)->Text(label,Modifier.fillMaxWidth().clickable{apply();choose=""}.padding(vertical=12.dp))}}},
-            confirmButton={TextButton(onClick={choose=""}){Text("Cancel")}})
+        val chosenLabel=when(choose){"week"->if(state.startOnSunday)"Sunday" else "Monday";"time"->if(state.clock24)"24-hour (13:00)" else "12-hour (1:00 PM)";"duration"->lengthLabel(0,state.defaultDuration);"theme"->when(state.theme){"light"->"Light (Cream)";"dark"->"Dark";else->"System"};else->current?.name}
+        TactileModal(onDismissRequest={choose=""}){
+            TactileHeader(when(choose){"week"->"Start Week On";"time"->"Time Format";"duration"->"Default Event Duration";"theme"->"Theme";else->"Default Calendar"})
+            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                options.forEach{(label,apply)->TactileOption(label,glyph=if(choose in listOf("time","duration"))TactileGlyph.Clock else if(choose in listOf("week","calendar"))TactileGlyph.Calendar else TactileGlyph.Layers,
+                    cue=TactileCue.Check,selected=chosenLabel==label,onClick={apply();choose=""})}
+            }
+            TactileFooter(dismiss={TactileAction("Cancel",{choose=""})})
+        }
     }
 }
 @Composable private fun SettingsGroup(title:String,c:LibraryColors,content:@Composable ColumnScope.()->Unit){

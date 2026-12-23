@@ -1,6 +1,5 @@
 package com.grapsee.calendar
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,9 +10,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -35,10 +32,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JavaTextStyle
@@ -49,13 +45,8 @@ private data class ScheduleInk(
     val surface: Color, val card: Color, val ink: Color, val muted: Color,
     val line: Color, val chip: Color, val blue: Color, val blueSoft: Color
 )
-@Composable private fun scheduleInk(): ScheduleInk =
-    if (calendarDarkTheme()) ScheduleInk(Color(0xFF252522), Color(0xFF2D2C29),
-        Color(0xFFF4F1EB), Color(0xFFBBBBB5), Color(0xFF494842), Color(0xFF3B3934),
-        Color(0xFF779FFA), Color(0xFF34456A))
-    else ScheduleInk(Color(0xFFFAF8F3), Color(0xFFFBF9F5), Color(0xFF151711),
-        Color(0xFF66635D), Color(0xFFDBD7CD), Color(0xFFEFEAE1), Color(0xFF285CCB),
-        Color(0xFFE4EAF9))
+private fun scheduleInk() = ScheduleInk(TactileIvory, TactileCream, TactileInk,
+    TactileMuted, TactileBorder, Color(0xFFEFEAE1), TactileCobalt, Color(0xFFE4EAF9))
 
 private val scheduleRadius = RoundedCornerShape(10.dp)
 private val scheduleLocale get() = Locale.getDefault()
@@ -112,14 +103,12 @@ private fun displayWeekday(n: Int, short: Boolean = false) =
     title: String, tag: String, heightFraction: Float, colors: ScheduleInk,
     onClose: () -> Unit, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit
 ) {
-    Dialog(onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment=Alignment.BottomCenter) {
+    TactileLayer(onDismissRequest=onClose,bottom=true) {
             val taller = maxHeight < 620.dp || LocalDensity.current.fontScale > 1.15f
             val frac = if (taller) .95f else heightFraction
-            val panelShape = RoundedCornerShape(topStart=17.dp,topEnd=17.dp)
-            Column(Modifier.fillMaxWidth().widthIn(max=640.dp).fillMaxHeight(frac)
-                .clip(panelShape).background(colors.surface).testTag(tag).imePadding()) {
+            val panelShape = TactileCorners
+            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp).widthIn(max=640.dp).fillMaxWidth().fillMaxHeight(frac)
+                .tactileCard(panelShape).testTag(tag)) {
                 Box(Modifier.fillMaxWidth().height(11.dp),contentAlignment=Alignment.Center) {
                     Box(Modifier.width(32.dp).height(4.dp).background(colors.line,CircleShape))
                 }
@@ -137,7 +126,6 @@ private fun displayWeekday(n: Int, short: Boolean = false) =
                 }
                 content()
             }
-        }
     }
 }
 
@@ -286,25 +274,31 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
     return singular + if(interval==1) "" else "s"
 }
 @Composable private fun RepeatPicker(label: String, options: List<String>, selectedOption: (Int)->Unit,
-    colors: ScheduleInk, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(Modifier.clip(RoundedCornerShape(7.dp)).border(.7.dp,colors.line,RoundedCornerShape(7.dp))
-            .clickable(role=Role.Button){open=true}.padding(horizontal=8.dp,vertical=6.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            ScheduleText(label,colors,12)
-            Spacer(Modifier.width(7.dp)); ScheduleIcon("step",colors.muted,Modifier.size(11.dp))
+    colors: ScheduleInk, modifier: Modifier = Modifier, selectedIndex: Int = -1,
+    title: String = "Repeat option") {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Row(modifier.clip(RoundedCornerShape(7.dp)).border(.7.dp,colors.line,RoundedCornerShape(7.dp))
+        .clickable(role=Role.Button){open=true}.padding(horizontal=8.dp,vertical=6.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        ScheduleText(label,colors,12)
+        Spacer(Modifier.width(7.dp)); ScheduleIcon("step",colors.muted,Modifier.size(11.dp))
+    }
+    if(open) TactileModal(onDismissRequest={open=false}) {
+        TactileHeader(title)
+        options.forEachIndexed { index,option ->
+            val chosen=selectedIndex==index
+            TactileOption(title=option,glyph=if(title=="Repeat unit")TactileGlyph.Clock else TactileGlyph.Calendar,
+                cue=if(chosen)TactileCue.Check else TactileCue.None,selected=chosen,
+                onClick={open=false;selectedOption(index)})
+            if(index<options.lastIndex)Spacer(Modifier.height(8.dp))
         }
-        DropdownMenu(open,{open=false},modifier=Modifier.heightIn(max=300.dp)) {
-            options.forEachIndexed { index,option -> DropdownMenuItem(
-                text={Text(option)},onClick={open=false;selectedOption(index)}) }
-        }
+        Spacer(Modifier.height(12.dp))
+        TactileAction("Cancel",{open=false})
     }
 }
 
 @Composable internal fun CalendarRepeatPanel(day: LocalDate, rule: CalendarRepeat?, onClose: () -> Unit, onDone: (CalendarRepeat?) -> Unit) {
     val colors=scheduleInk()
-    val context=LocalContext.current
     var choice by rememberSaveable(day,rule) { mutableStateOf(
         if (rule==null) "NONE" else if (rule.interval!=1 ||
             rule.unit==RepeatUnit.MONTHS && rule.weekdays.isEmpty() ||
@@ -321,6 +315,7 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
     var count by rememberSaveable(day,rule) { mutableIntStateOf(rule?.count ?: 10) }
     var details by rememberSaveable { mutableStateOf(true) }
     var countDialog by rememberSaveable { mutableStateOf(false) }
+    var dateDialog by rememberSaveable { mutableStateOf(false) }
     var editingInterval by rememberSaveable { mutableStateOf(false) }
     var countText by rememberSaveable { mutableStateOf("") }
     val unit=RepeatUnit.valueOf(unitName)
@@ -387,7 +382,8 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                         }
                         Spacer(Modifier.width(7.dp))
                         RepeatPicker(repeatUnitWord(unit)+"(s)",RepeatUnit.entries.map {repeatUnitWord(it,2)},
-                            {unitName=RepeatUnit.entries[it].name;monthlyOrdinal=false;custom()},colors,Modifier.testTag("repeat-unit"))
+                            {unitName=RepeatUnit.entries[it].name;monthlyOrdinal=false;custom()},colors,
+                            Modifier.testTag("repeat-unit"),selectedIndex=RepeatUnit.entries.indexOf(unit),title="Repeat unit")
                     }
                     if(unit==RepeatUnit.WEEKS || choice=="NONE") {
                         Spacer(Modifier.height(8.dp))
@@ -411,7 +407,8 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                         Spacer(Modifier.height(7.dp))
                         RepeatPicker(if(monthlyOrdinal)ordinal((day.dayOfMonth-1)/7+1)+" "+displayWeekday(day.dayOfWeek.value)
                         else "Day "+day.dayOfMonth,listOf("Day "+day.dayOfMonth,ordinal((day.dayOfMonth-1)/7+1)+" "+displayWeekday(day.dayOfWeek.value)),
-                        {monthlyOrdinal=it==1;custom()},colors,Modifier.testTag("repeat-monthly-pattern"))
+                        {monthlyOrdinal=it==1;custom()},colors,Modifier.testTag("repeat-monthly-pattern"),
+                        selectedIndex=if(monthlyOrdinal)1 else 0,title="Monthly pattern")
                     }
                     Spacer(Modifier.height(9.dp))
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -437,14 +434,7 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(.7.dp,colors.line,RoundedCornerShape(8.dp))
                             .clickable(role=Role.Button) {
-                                if(endMode=="DATE") {
-                                    val dialog=DatePickerDialog(context,{_,y,m,d->
-                                        endDate=LocalDate.of(y,m+1,d).coerceAtLeast(day).toString()
-                                    },until.year,until.monthValue-1,until.dayOfMonth)
-                                    dialog.datePicker.minDate=day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                                    dialog.datePicker.maxDate=LocalDate.of(2100,12,31).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                                    dialog.show()
-                                } else {editingInterval=false;countText=count.toString();countDialog=true}
+                                if(endMode=="DATE") { dateDialog=true } else {editingInterval=false;countText=count.toString();countDialog=true}
                             }.heightIn(min=28.dp).padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
                             ScheduleText(if(endMode=="DATE")"End Date: "+displayDate(until,"MMMM d, yyyy") else "Occurrences: $count",
                                 colors,12,modifier=Modifier.weight(1f))
@@ -477,14 +467,34 @@ private fun repeatUnitWord(unit: RepeatUnit, interval: Int = 1): String {
             }
         }
     }
-    if(countDialog) androidx.compose.material3.AlertDialog(onDismissRequest={countDialog=false},
-        title={Text(if(editingInterval)"Repeat interval (1–366)" else "Number of occurrences (1–10,000)")},
-        text={ androidx.compose.material3.OutlinedTextField(countText,{countText=it.filter(Char::isDigit).take(5)},singleLine=true) },
-        confirmButton={ androidx.compose.material3.TextButton(onClick={
-            countText.toIntOrNull()?.takeIf { it in 1..(if(editingInterval)366 else 10000) }?.let{
-                if(editingInterval){interval=it;custom()} else count=it
-                countDialog=false
-            }
-        }){Text("Done")} },
-        dismissButton={ androidx.compose.material3.TextButton(onClick={countDialog=false}){Text("Cancel")} })
+    if(dateDialog) TactileDatePicker(
+        initial=until,first=day,last=LocalDate.of(2100,12,31),
+        onDismissRequest={dateDialog=false},
+        onConfirm={value->endDate=value.coerceAtLeast(day).toString();dateDialog=false},title="Repeat end date")
+    if(countDialog) {
+        val maximum=if(editingInterval)366 else 10000
+        val value=countText.toIntOrNull()?.takeIf { it in 1..maximum }
+        TactileAlert(onDismissRequest={countDialog=false},
+            title={Text(if(editingInterval)"Repeat interval" else "Number of occurrences",color=colors.ink)},
+            text={
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    ScheduleText("Enter a value from 1 to "+if(editingInterval)"366" else "10,000",colors,12,muted=true)
+                    BasicTextField(countText,{countText=it.filter(Char::isDigit).take(5)},singleLine=true,
+                        textStyle=TextStyle(color=colors.ink,fontSize=16.sp,lineHeight=22.sp),
+                        cursorBrush=SolidColor(colors.blue),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
+                        modifier=Modifier.fillMaxWidth().clip(scheduleRadius).background(colors.card)
+                            .border(.75.dp,colors.line,scheduleRadius).padding(12.dp)
+                            .testTag("repeat-number-input").semantics {
+                                contentDescription=if(editingInterval)"Repeat interval" else "Number of occurrences"
+                            })
+                }
+            },
+            confirmButton={TactileAction("Done",{
+                value?.let { selected ->
+                    if(editingInterval){interval=selected;custom()} else count=selected
+                    countDialog=false
+                }
+            },primary=true,enabled=value!=null)},
+            dismissButton={TactileAction("Cancel",{countDialog=false})})
+    }
 }

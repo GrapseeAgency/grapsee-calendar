@@ -313,25 +313,10 @@ internal fun CalendarSearchScreen(
             verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset),
                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Box {
-                    FindChip(calendarId?.let(bucketById::get)?.name ?: "All Calendars", palette,
-                        { menu = "calendar" }, active = calendarId != null, menu = true)
-                    DropdownMenu(expanded = menu == "calendar", onDismissRequest = { menu = null }) {
-                        DropdownMenuItem(text={Text("All Calendars")}, onClick={calendarId=null; menu=null})
-                        calendars.forEach { bucket ->
-                            DropdownMenuItem(text={Text(bucket.name)}, onClick={calendarId=bucket.id; menu=null})
-                        }
-                    }
-                }
-                Box {
-                    FindChip("Date: ${date.label}", palette, { menu = "date" },
-                        active = date != FindDate.ANY, menu = true, shaded = true)
-                    DropdownMenu(expanded = menu == "date", onDismissRequest = { menu = null }) {
-                        FindDate.entries.forEach { value ->
-                            DropdownMenuItem(text={Text(value.label)}, onClick={date=value; menu=null})
-                        }
-                    }
-                }
+                FindChip(calendarId?.let(bucketById::get)?.name ?: "All Calendars", palette,
+                    { focus.clearFocus(); keyboard?.hide(); menu = "calendar" }, active = calendarId != null, menu = true)
+                FindChip("Date: ${date.label}", palette, { focus.clearFocus(); keyboard?.hide(); menu = "date" },
+                    active = date != FindDate.ANY, menu = true, shaded = true)
                 listOf(EventCategory.WORK, EventCategory.PERSONAL, EventCategory.FOCUS, EventCategory.GENERAL)
                     .forEach { value ->
                         FindChip(value.label, palette, { category = if (category == value) null else value },
@@ -378,6 +363,41 @@ internal fun CalendarSearchScreen(
         if (!compact) FindFooter(if (query.isBlank()) "Add event…" else "Add event for ${query.trim()}…",palette,add)
         }
     }
+    if (menu == "calendar") {
+        TactileModal(onDismissRequest = { menu = null }, modifier = Modifier.testTag("search-calendar-sheet"), maxWidth = 318.dp) {
+            TactileHeader("Calendars", "Filter search results")
+            Spacer(Modifier.height(9.dp))
+            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TactileOption("All Calendars", glyph = TactileGlyph.Layers, cue = TactileCue.Check,
+                    selected = calendarId == null, modifier = Modifier.testTag("search-calendar-all")) {
+                    calendarId = null; menu = null
+                }
+                calendars.forEach { bucket ->
+                    TactileOption(bucket.name, glyph = TactileGlyph.Calendar, cue = TactileCue.Check,
+                        selected = calendarId == bucket.id, modifier = Modifier.testTag("search-calendar-${bucket.id}")) {
+                        calendarId = bucket.id; menu = null
+                    }
+                }
+            }
+            TactileFooter(dismiss = { TactileAction("Cancel", { menu = null }) })
+        }
+    } else if (menu == "date") {
+        TactileModal(onDismissRequest = { menu = null }, modifier = Modifier.testTag("search-date-sheet"), maxWidth = 318.dp) {
+            TactileHeader("Date", "Filter search results")
+            Spacer(Modifier.height(9.dp))
+            Column(Modifier.heightIn(max = 272.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FindDate.entries.forEach { value ->
+                    TactileOption(value.label, glyph = TactileGlyph.Clock, cue = TactileCue.Check,
+                        selected = date == value, modifier = Modifier.testTag("search-date-${value.name}")) {
+                        date = value; menu = null
+                    }
+                }
+            }
+            TactileFooter(dismiss = { TactileAction("Cancel", { menu = null }) })
+        }
+    }
 }
 
 @Composable private fun FindResult(
@@ -420,7 +440,7 @@ internal fun CalendarSetsScreen(
     var manage by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(EventCategory.GENERAL) }
-    var categoryMenu by remember { mutableStateOf(false) }
+    var categoryMenu by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val active = state.focusSets.firstOrNull { it.id == state.activeFocus }
     val allIds = state.calendars.mapTo(linkedSetOf()) { it.id }
@@ -428,6 +448,7 @@ internal fun CalendarSetsScreen(
     val selectedIds = (active?.calendarIds?.intersect(allIds) ?: allIds) - state.hidden
     fun openCalendar(bucket: CalendarBucket? = null) {
         editingId=bucket?.id; name=bucket?.name.orEmpty(); category=bucket?.category ?: EventCategory.GENERAL
+        categoryMenu=false
         dialog="calendar"
     }
     fun openFocus(set: CalendarFocus? = null) {
@@ -547,28 +568,53 @@ internal fun CalendarSetsScreen(
         }
     }
     when(dialog) {
-        "add" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Add")},
-            text={Column { TextButton(onClick={openCalendar()}){Text("Add calendar")}
-                TextButton(onClick={openFocus()}){Text("Create focus set")} }},
-            confirmButton={}, dismissButton={TextButton(onClick={dialog=null}){Text("Cancel")}})
+        "add" -> TactileModal(
+            onDismissRequest = { dialog = null }, modifier = Modifier.testTag("calendar-add-sheet"), maxWidth = 292.dp,
+        ) {
+            TactileHeader("Add to Calendars", "Choose what you want to create", status = "Local-First")
+            Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                TactileOption("Add Calendar", "Create a calendar stored on this device",
+                    glyph = TactileGlyph.Calendar, cue = TactileCue.Add,
+                    modifier = Modifier.testTag("calendar-add-local")) { openCalendar() }
+                TactileOption("Create Focus Set", "Group active views and toggle calendars together",
+                    glyph = TactileGlyph.Layers, cue = TactileCue.Add,
+                    modifier = Modifier.testTag("calendar-add-focus")) { openFocus() }
+            }
+            TactileFooter(dismiss = {
+                Box(Modifier.fillMaxWidth().testTag("calendar-add-cancel"), contentAlignment = Alignment.Center) {
+                    TactileAction("Cancel", { dialog = null })
+                }
+            })
+        }
         "calendar" -> {
             val legal=(editingId!=null || state.calendars.size<100) && name.trim().isNotEmpty() && state.calendars.none {
                 it.id!=editingId && it.name.equals(name.trim(),ignoreCase=true)
             }
-            AlertDialog(onDismissRequest={dialog=null},title={Text(if(editingId==null) "Add Calendar" else "Edit Calendar")},
+            if (categoryMenu) TactileModal(onDismissRequest = { categoryMenu = false },
+                modifier = Modifier.testTag("calendar-category-sheet"), maxWidth = 306.dp) {
+                TactileHeader("Calendar category")
+                Spacer(Modifier.height(7.dp))
+                Column(Modifier.heightIn(max = 254.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EventCategory.entries.forEach { cat ->
+                        TactileOption(cat.label, glyph = TactileGlyph.Calendar, cue = TactileCue.Check,
+                            selected = category == cat, modifier = Modifier.testTag("calendar-category-${cat.wire}")) {
+                            category = cat
+                            categoryMenu = false
+                        }
+                    }
+                }
+                TactileFooter(dismiss = { TactileAction("Back", { categoryMenu = false }) })
+            } else TactileAlert(onDismissRequest={dialog=null},title={Text(if(editingId==null) "Add Calendar" else "Edit Calendar")},
+                modifier = Modifier.testTag("calendar-editor-sheet"),
                 text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name,{name=it.take(60)},label={Text("Calendar name")},singleLine=true)
                     if(editingId==null && state.calendars.size>=100) Text("Calendar limit reached.")
-                    Box {
-                        FindChip(category.label,palette,{categoryMenu=true},dot=categoryInk(category),menu=true)
-                        DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
-                            EventCategory.entries.forEach { cat ->
-                                DropdownMenuItem(text={Text(cat.label)},onClick={category=cat;categoryMenu=false})
-                            }
-                        }
-                    }
+                    TactileOption(category.label, "Calendar category", glyph = TactileGlyph.Calendar,
+                        modifier = Modifier.testTag("calendar-show-categories")) { categoryMenu = true }
                 }},
-                confirmButton={TextButton(enabled=legal,onClick={
+                confirmButton={TactileAction("Save", primary = true, enabled = legal, onClick={
                     val previous=state.calendars.firstOrNull {it.id==editingId}
                     val updated=previous?.copy(name=name.trim(),category=category) ?: CalendarBucket(
                         UUID.randomUUID().toString(),name.trim(),category
@@ -576,14 +622,15 @@ internal fun CalendarSetsScreen(
                     onChange(state.copy(calendars=if(previous==null) state.calendars+updated
                         else state.calendars.map {if(it.id==previous.id) updated else it}))
                     dialog=null
-                }){Text("Save")}},
-                dismissButton={TextButton(onClick={dialog=null}){Text("Cancel")}})
+                })},
+                dismissButton={TactileAction("Cancel", { dialog = null })})
         }
         "focus" -> {
             val legal=(editingId!=null || state.focusSets.size<100) && name.trim().isNotEmpty() && !name.trim().equals("All Calendars",ignoreCase=true)
                 && picked.isNotEmpty() && state.focusSets.none {it.id!=editingId && it.name.equals(name.trim(),ignoreCase=true)}
-            AlertDialog(onDismissRequest={dialog=null},title={Text(if(editingId==null) "Create Focus Set" else "Edit Focus Set")},
-                text={Column(Modifier.heightIn(max=340.dp).verticalScroll(rememberScrollState())) {
+            TactileAlert(onDismissRequest={dialog=null},title={Text(if(editingId==null) "Create Focus Set" else "Edit Focus Set")},
+                modifier = Modifier.testTag("calendar-focus-editor-sheet"),
+                text={Column(Modifier.heightIn(max=330.dp).verticalScroll(rememberScrollState())) {
                     OutlinedTextField(name,{name=it.take(60)},label={Text("Focus set name")},singleLine=true)
                     if(editingId==null && state.focusSets.size>=100) Text("Focus set limit reached.")
                     state.calendars.forEach { bucket ->
@@ -594,25 +641,25 @@ internal fun CalendarSetsScreen(
                             CheckMark(checked,palette,false); Spacer(Modifier.width(8.dp)); Text(bucket.name)
                         }
                     }
-                    if(editingId!=null) TextButton(onClick={dialog="remove"}){Text("Remove focus set")}
+                    if(editingId!=null) TactileAction("Remove focus set", { dialog = "remove" }, dangerous = true)
                 }},
-                confirmButton={TextButton(enabled=legal,onClick={
+                confirmButton={TactileAction("Save", primary = true, enabled = legal, onClick={
                     val previous=state.focusSets.firstOrNull {it.id==editingId}
                     val update=CalendarFocus(previous?.id ?: UUID.randomUUID().toString(),name.trim(),picked.intersect(allIds))
                     onChange(state.copy(focusSets=if(previous==null) state.focusSets+update
                         else state.focusSets.map {if(it.id==previous.id) update else it}))
                     dialog=null
-                }){Text("Save")}},
-                dismissButton={TextButton(onClick={dialog=null}){Text("Cancel")}})
+                })},
+                dismissButton={TactileAction("Cancel", { dialog = null })})
         }
-        "remove" -> AlertDialog(onDismissRequest={dialog="focus"},title={Text("Remove focus set?")},
+        "remove" -> TactileAlert(onDismissRequest={dialog="focus"},title={Text("Remove focus set?")},
             text={Text("Events and calendars will stay exactly where they are.")},
-            confirmButton={TextButton(onClick={
+            confirmButton={TactileAction("Remove", dangerous = true, onClick = {
                 onChange(state.copy(focusSets=state.focusSets.filterNot { it.id==editingId },
                     activeFocus=state.activeFocus.takeUnless {it==editingId}))
                 dialog=null
-            }){Text("Remove")}},
-            dismissButton={TextButton(onClick={dialog="focus"}){Text("Keep")}})
+            })},
+            dismissButton={TactileAction("Keep", { dialog = "focus" })})
     }
 }
 

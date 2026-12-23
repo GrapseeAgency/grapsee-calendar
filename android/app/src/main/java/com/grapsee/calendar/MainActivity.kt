@@ -1,12 +1,9 @@
 package com.grapsee.calendar
 
-import android.app.DatePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.app.TimePickerDialog
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
@@ -84,8 +80,10 @@ open class MainActivity : ComponentActivity() {
                         surface = Color(0xfffaf9f4),
                     )
             MaterialTheme(colorScheme = colors) {
-                CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
-                    javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput)
+                CalendarTactileHost {
+                    CalendarScreen(::calendarDate, ::calendarMinute, ::calendarStore, ::loadCalendar, ::workspaceDefaults,
+                        javaClass == MainActivity::class.java, exportWriter, ::quickAddInitialInput)
+                }
             }
         }
     }
@@ -96,6 +94,9 @@ internal class CalendarPickerExportWriter : ViewModel() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     var writing by mutableStateOf(false)
         private set
+    var feedback by mutableStateOf<String?>(null)
+        private set
+    fun dismissFeedback() { feedback = null }
 
     fun finish(context: Context, staging: CalendarBulkExportStaging, token: String?, destination: Uri?) {
         if (token == null && (destination == null || writing)) return
@@ -127,7 +128,7 @@ internal class CalendarPickerExportWriter : ViewModel() {
             } finally {
                 writing = false
             }
-            if (message != null) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+            if (message != null) feedback = message
         }
     }
 
@@ -165,6 +166,18 @@ private fun CalendarScreen(
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var dataFeedback by rememberSaveable { mutableStateOf<String?>(null) }
+    val feedback = dataFeedback ?: exportWriter.feedback
+    fun closeFeedback() {
+        if (dataFeedback != null) dataFeedback = null
+        else exportWriter.dismissFeedback()
+    }
+    LaunchedEffect(feedback) {
+        if (feedback != null) {
+            delay(10_000)
+            closeFeedback()
+        }
+    }
     var retry by remember { mutableIntStateOf(0) }
     var today by remember { mutableStateOf(initialDate()) }
     var nowMinute by remember { mutableIntStateOf(clockMinute()) }
@@ -432,7 +445,7 @@ private fun CalendarScreen(
         scope.launch {
             val r=withContext(Dispatchers.IO){runCatching { store.backups.save(before);store.backups.list() }}
             busy=false
-            r.onSuccess{backupPoints=it;Toast.makeText(ctx,"Private event backup saved.",Toast.LENGTH_SHORT).show()}
+            r.onSuccess{backupPoints=it;dataFeedback="Private event backup saved."}
                 .onFailure{error="Could not save the private backup. No events were changed."}
         }
     }
@@ -450,7 +463,7 @@ private fun CalendarScreen(
             }}
             busy=false
             r.onSuccess { pair -> data=pair.first;backupPoints=pair.second
-                Toast.makeText(ctx,if(point==null)"Saved events cleared; private copy kept." else "Saved events restored.",Toast.LENGTH_LONG).show() }
+                dataFeedback=if(point==null)"Saved events cleared; private copy kept." else "Saved events restored." }
                 .onFailure { error="Could not change saved events. Calendar did not reset the workspace." }
         }
     }
@@ -470,7 +483,8 @@ private fun CalendarScreen(
         val selectedColors = if (dark) darkColorScheme(primary = Color(0xffa9c0ff)) else
             lightColorScheme(primary = Color(0xff305cb8), surface = Color(0xfffaf9f4), background = Color(0xfffaf9f4))
         MaterialTheme(colorScheme = selectedColors) {
-            stateHolder.SaveableStateProvider(current) {
+            Box(Modifier.fillMaxSize()) {
+                stateHolder.SaveableStateProvider(current) {
                 when (current) {
                     "home" -> CalendarHome(
                         day = day, today = today, entries = data, ready = ready, busy = busy,
@@ -562,15 +576,22 @@ private fun CalendarScreen(
                 }
             }
 
+                if (feedback != null) TactileStatus(feedback,::closeFeedback,
+                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                        .padding(bottom=12.dp))
+            }
+
             if (quickOpen) CalendarQuickAddPanel(today, day, workspace, onCancel = { quickOpen = false },
                 onCreate = ::startQuickDraft, initialInput = newQuickInput())
             eventShortcut?.let { action ->
                 val options=remember(data,day){occurrencesBetween(data,day,day)}
-                AlertDialog(onDismissRequest={eventShortcut=null},title={Text("Choose an event")},
-                    text={Column(Modifier.heightIn(max=340.dp).verticalScroll(rememberScrollState())) {
+                TactileAlert(onDismissRequest={eventShortcut=null},title={Text("Choose an event")},
+                    text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
                         if(options.isEmpty())Text("No events on the selected day.")
                         options.forEach { displayed ->
-                            TextButton(onClick={
+                            TactileOption(displayed.title,
+                                subtitle=displayed.start?.let { calendarTime(it,workspace.clock24) } ?: "All day",
+                                glyph=TactileGlyph.Calendar,onClick={
                                 eventShortcut=null
                                 val source=data.firstOrNull{it.id==displayed.id}
                                 if(source!=null) when(action){
@@ -585,51 +606,51 @@ private fun CalendarScreen(
                                         ))
                                     }
                                 }
-                            }){Text(displayed.title)}
+                            })
                         }
-                    }},confirmButton={TextButton(onClick={eventShortcut=null}){Text("Cancel")}})
+                    }},confirmButton={TactileAction("Cancel",{eventShortcut=null})})
             }
             importPreview?.let { list ->
                 val existing=data.map{it.id.lowercase(java.util.Locale.ROOT)}.toHashSet()
                 val bucket=workspace.bucket(workspace.defaultCalendarId)
                 val incoming=list.filter{it.id.lowercase(java.util.Locale.ROOT) !in existing}
                     .map{it.copy(category=bucket.category,calendarId=bucket.id)}
-                AlertDialog(onDismissRequest={importPreview=null},title={Text("Import calendar events?")},
+                TactileAlert(onDismissRequest={importPreview=null},title={Text("Import calendar events?")},
                     text={Text("${incoming.size} new events into ${bucket.name}. ${list.size-incoming.size} existing identifiers will be skipped. Calendar will not import invitations, alarms or accounts.")},
-                    confirmButton={TextButton(enabled=incoming.isNotEmpty()&&!busy,onClick={
+                    confirmButton={TactileAction("Import ${incoming.size} events",{
                         persist(data+incoming) {importPreview=null}
-                    }){Text("Import ${incoming.size} events")}},
-                    dismissButton={TextButton(onClick={importPreview=null}){Text("Cancel")}})
+                    },primary=true,enabled=incoming.isNotEmpty()&&!busy)},
+                    dismissButton={TactileAction("Cancel",{importPreview=null})})
             }
 
             pendingTemplate?.let { id ->
                 workspace.templates.firstOrNull { it.id == id }?.let { template ->
-                    AlertDialog(
+                    TactileAlert(
                         onDismissRequest = { pendingTemplate = null },
                         title = { Text("Replace draft fields?") },
                         text = {
                             Text("Use “${template.title}” for this draft? Your selected date stays the same. The title, time, calendar, location, link and notes will be replaced. Nothing is saved until you tap Save.")
                         },
-                        confirmButton = { TextButton(onClick = { applyTemplate(template) }) { Text("Replace fields") } },
-                        dismissButton = { TextButton(onClick = { pendingTemplate = null }) { Text("Keep draft") } },
+                        confirmButton = { TactileAction("Replace fields",{ applyTemplate(template) },primary=true) },
+                        dismissButton = { TactileAction("Keep draft",{ pendingTemplate = null }) },
                     )
                 }
             }
             removing?.let { id ->
-                AlertDialog(onDismissRequest = { if (!busy) removing = null },
+                TactileAlert(onDismissRequest = { if (!busy) removing = null },
                     title = { Text(if(data.any { it.id==id && it.repeat!=null }) "Delete this series?" else "Delete this event?") },
                     text = { Text(if(data.any { it.id==id && it.repeat!=null }) "All occurrences will be removed from this device." else "It will be removed from this device.") },
                     confirmButton = {
-                        TextButton(enabled = !busy, onClick = {
+                        TactileAction("Delete",{
                             persist(data.filterNot { it.id == id }) { removing = null; back() }
-                        }) { Text("Delete") }
+                        },primary=true,enabled=!busy,dangerous=true)
                     },
-                    dismissButton = { TextButton(enabled = !busy, onClick = { removing = null }) { Text("Keep event") } },
+                    dismissButton = { TactileAction("Keep event",{ removing = null },enabled=!busy) },
                 )
             }
             exportTarget?.let { id ->
                 val selected = data.firstOrNull { it.id == id }
-                AlertDialog(
+                TactileAlert(
                     onDismissRequest = { exportTarget = null },
                     title = { Text(if (id == "all") "Export Calendar" else "Export saved event") },
                     text = {
@@ -644,7 +665,7 @@ private fun CalendarScreen(
                         }
                     },
                     confirmButton = {
-                        TextButton(enabled = !busy && !exportWriter.writing && !exportPending, onClick = {
+                        TactileAction("Save .ics file", {
                             val notes = includeNotes
                             val saved = data
                             exportTarget = null
@@ -652,18 +673,17 @@ private fun CalendarScreen(
                                 if (id == "all") CalendarExport.calendar(saved, notes)
                                 else CalendarExport.bytes(requireNotNull(selected), notes)
                             }
-                        }) { Text("Save .ics file") }
+                        },primary=true,enabled=!busy && !exportWriter.writing && !exportPending)
                     },
-                    dismissButton = { TextButton(onClick = { exportTarget = null }) { Text("Cancel") } },
+                    dismissButton = { TactileAction("Cancel",{ exportTarget = null }) },
                 )
             }
             error?.let { msg ->
-                AlertDialog(
+                TactileAlert(
                     onDismissRequest = { if (ready) error = null },
                     title = { Text("Calendar unavailable") }, text = { Text(msg) },
-                    confirmButton = { TextButton(onClick = { if (!ready) retry++; error = null }) {
-                        Text(if (ready) "OK" else "Retry")
-                    } },
+                    confirmButton = { TactileAction(if (ready) "OK" else "Retry",
+                        { if (!ready) retry++; error = null },primary=true) },
                 )
             }
         }

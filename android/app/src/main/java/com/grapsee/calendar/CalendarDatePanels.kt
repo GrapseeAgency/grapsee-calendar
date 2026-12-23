@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -43,9 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -61,11 +57,9 @@ private data class DatePaper(
     val surface: Color, val panel: Color, val chip: Color, val rule: Color, val ink: Color, val secondary: Color,
     val blue: Color, val primary: Color, val tint: Color, val error: Color,
 )
-private val dateLight = DatePaper(Color(0xfffaf9f5), Color(0xfffbfaf6), Color(0xffefede7), Color(0xffdedad2),
-    Color(0xff181917), Color(0xff62615b), Color(0xff2859b3), Color(0xff3263d6), Color(0xffe8edf9), Color(0xff9c333a))
-private val dateDark = DatePaper(Color(0xff1d1f24), Color(0xff23262c), Color(0xff30343a), Color(0xff474a51),
-    Color(0xfff4f2ed), Color(0xffc7c6c0), Color(0xffc2d3ff), Color(0xff376ade), Color(0xff293a5c), Color(0xffffaab0))
-private val modalShape = RoundedCornerShape(14.dp)
+private val dateLight = DatePaper(TactileCream, Color(0xfffbfaf6), Color(0xffefede7), TactileBorder,
+    TactileInk, TactileMuted, TactileCobalt, TactileCobalt, Color(0xffe8edf9), Color(0xff9c333a))
+private val modalShape = TactileCorners
 private val cellShape = RoundedCornerShape(7.dp)
 private val modalInset = 14.dp
 private val fullDate = DateTimeFormatter.ofPattern("EEEE, MMM d, uuuu")
@@ -78,10 +72,7 @@ private val twelve = DateTimeFormatter.ofPattern("h:mm a")
 private val firstSupportedMonth = YearMonth.of(1900, 1)
 private val lastSupportedMonth = YearMonth.of(2100, 12)
 private val panelDayLabel = DateTimeFormatter.ofPattern("EEEE, MMM d")
-private fun Modifier.datePanelSurface(): Modifier = pointerInput(Unit) {
-    // Keep blank paper non-dismissable while allowing its child controls to receive taps.
-    awaitPointerEventScope { while (true) awaitPointerEvent() }
-}
+
 private fun LocalDate.canPick() = year in 1900..2100
 
 private fun minToClock(value: Int, clock24: Boolean) =
@@ -115,22 +106,7 @@ private fun DateControl(value: String, paper: DatePaper, modifier: Modifier = Mo
 
 @Composable
 private fun DateDialog(onClose: () -> Unit, bottom: Boolean, content: @Composable BoxWithConstraintsScope.() -> Unit) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0.18f) }
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.matchParentSize().clickable(
-                indication = null, interactionSource = null,
-                onClick = onClose,
-            ).semantics { contentDescription = "Dismiss panel" })
-            BoxWithConstraints(
-                Modifier.align(if (bottom) Alignment.BottomCenter else Alignment.Center)
-                    .fillMaxWidth().fillMaxHeight(),
-                contentAlignment = if (bottom) Alignment.BottomCenter else Alignment.Center,
-                content = content,
-            )
-        }
-    }
+    TactileLayer(onDismissRequest=onClose,bottom=bottom,content=content)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -138,7 +114,7 @@ private fun DateDialog(onClose: () -> Unit, bottom: Boolean, content: @Composabl
 internal fun CalendarJumpPanel(
     selected: LocalDate, today: LocalDate, currentView: String, onClose: () -> Unit, onGo: (LocalDate) -> Unit,
 ) {
-    val paper = if (calendarDarkTheme()) dateDark else dateLight
+    val paper = dateLight
     val locale = Locale.getDefault()
     var staged by rememberSaveable(selected) { mutableStateOf(selected.toString()) }
     val picked = LocalDate.parse(staged)
@@ -180,7 +156,7 @@ internal fun CalendarJumpPanel(
         Column(
             Modifier.padding(horizontal = modalInset).widthIn(max = 490.dp).fillMaxWidth()
                 .heightIn(max = (maxHeight - if (compact) 8.dp else 28.dp).coerceAtLeast(1.dp))
-                .testTag("calendar-jump-panel").datePanelSurface().shadow(8.dp, modalShape).clip(modalShape).background(paper.surface),
+                .testTag("calendar-jump-panel").tactileCard(modalShape),
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = modalInset),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -345,7 +321,7 @@ internal fun CalendarDateTimePanel(
     startsSunday: Boolean, existing: List<Entry>, editingId: String?, onClose: () -> Unit,
     onDone: (LocalDate, Int, Int, Boolean) -> Unit,
 ) {
-    val paper = if (calendarDarkTheme()) dateDark else dateLight
+    val paper = dateLight
     val locale = Locale.getDefault()
     var selectedDate by rememberSaveable(date) { mutableStateOf(date.toString()) }
     var monthKey by rememberSaveable(date) { mutableStateOf(YearMonth.from(date).toString()) }
@@ -425,11 +401,10 @@ internal fun CalendarDateTimePanel(
         val stackedTime = maxWidth < 345.dp || LocalDensity.current.fontScale > 1.23f
         val strip = if (compact) 7.dp else 10.dp
         val sheetHeight = if (compact) maxHeight else 514.dp
-        val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        val sheetShape = TactileCorners
         Column(
             Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = sheetHeight.coerceAtLeast(1.dp))
-                .testTag("calendar-date-time-panel").datePanelSurface().shadow(7.dp, sheetShape).clip(sheetShape)
-                .background(paper.surface).imePadding(),
+                .testTag("calendar-date-time-panel").tactileCard(sheetShape),
         ) {
             Box(Modifier.fillMaxWidth().height(if (compact) 6.dp else 12.dp), contentAlignment = Alignment.Center) {
                 Spacer(Modifier.size(32.dp, 3.5.dp).background(paper.rule, CircleShape))

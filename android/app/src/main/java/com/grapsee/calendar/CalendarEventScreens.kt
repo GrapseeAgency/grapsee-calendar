@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -501,33 +499,6 @@ internal fun CalendarEventForm(
             repeatText=encodeEditorRepeat(chosen);issue=null;sheet=null
         })
     }
-    pending?.let { draft ->
-        if(conflict) {
-            fun finishResolution(next:Entry) {
-                conflict=false
-                if(event?.repeat!=null)pending=next else {pending=null;onSave(next)}
-            }
-            CalendarConflictScreen(draft,scheduled,onClose={pending=null},onSettings=onSettings,
-                onMove={ at ->
-                    val duration=(draft.end?:0)-(draft.start?:0)
-                    runCatching { draft.copy(start=at,end=at+duration).validate() }.onSuccess{ moved ->
-                        if(calendarConflicts(moved,scheduled).isEmpty())finishResolution(moved)
-                        else {pending=null;issue="That time now overlaps. Choose another time."}
-                    }.onFailure{pending=null;issue=it.message?:"Choose another time."}
-                },
-                onFind={pending=null;sheet="starts"},
-                onKeep={finishResolution(draft)})
-            return
-        }
-        AlertDialog(onDismissRequest={pending=null},title={Text("Save changes to the series?")},
-            text={Text(when {
-                conflict && event?.repeat!=null -> "This date overlaps another event. Saving changes all occurrences in the series."
-                conflict -> "This event overlaps another on this date. Save both anyway?"
-                else -> "The change applies to every occurrence of this event."
-            })},
-            confirmButton={TextButton(onClick={pending=null;onSave(draft)}){Text(if(conflict)"Save anyway" else "Save series")}},
-            dismissButton={TextButton(onClick={pending=null}){Text("Keep editing")}})
-    }
     EventScreenFrame(paper, "event-form") { compact ->
         Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -673,6 +644,35 @@ internal fun CalendarEventForm(
                 color = paper.red, fontSize = 11.sp, lineHeight = 15.sp)
         }
         EventFooter(if (busy) "Saving…" else "Save Event", paper, !busy, "event-save", click = ::save)
+    }
+    pending?.let { draft ->
+        if(conflict) {
+            fun finishResolution(next:Entry) {
+                conflict=false
+                if(event?.repeat!=null)pending=next else {pending=null;onSave(next)}
+            }
+            CalendarConflictScreen(draft,scheduled,onClose={pending=null},onSettings=onSettings,
+                onMove={ at ->
+                    val duration=(draft.end?:0)-(draft.start?:0)
+                    runCatching { draft.copy(start=at,end=at+duration).validate() }.onSuccess{ moved ->
+                        if(calendarConflicts(moved,scheduled).isEmpty())finishResolution(moved)
+                        else {pending=null;issue="That time now overlaps. Choose another time."}
+                    }.onFailure{pending=null;issue=it.message?:"Choose another time."}
+                },
+                onFind={pending=null;sheet="starts"},
+                onKeep={finishResolution(draft)})
+        } else {
+            TactileAlert(onDismissRequest={pending=null},title={Text("Save changes to the series?")},
+            modifier = Modifier.testTag("calendar-save-series-sheet"),
+            text={Text(when {
+                conflict && event?.repeat!=null -> "This date overlaps another event. Saving changes all occurrences in the series."
+                conflict -> "This event overlaps another on this date. Save both anyway?"
+                else -> "The change applies to every occurrence of this event."
+            })},
+            confirmButton={TactileAction(if(conflict)"Save anyway" else "Save series",
+                { pending = null; onSave(draft) }, primary = true)},
+            dismissButton={TactileAction("Keep editing", { pending = null })})
+        }
     }
 }
 

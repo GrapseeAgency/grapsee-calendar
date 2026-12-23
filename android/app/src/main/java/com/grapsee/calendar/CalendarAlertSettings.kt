@@ -1,7 +1,6 @@
 package com.grapsee.calendar
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -160,8 +159,9 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
         if(!draft.localEnabled)status="Android notification permission is off. Enable it in system settings."
     }
     fun back(){if(draft==workspace.notice)onBack() else discard=true}
-    fun timePicker(initial:Int,updated:(Int)->Unit){
-        TimePickerDialog(context,{_,h,m->updated(h*60+m)},initial/60,initial%60,workspace.clock24).show()
+    var pendingTime by remember { mutableStateOf<Triple<Int,String,(Int)->Unit>?>(null) }
+    fun timePicker(initial:Int,title:String="Choose a time",updated:(Int)->Unit){
+        pendingTime=Triple(initial,title,updated)
     }
     fun time(minutes:Int)=calendarTime(minutes,workspace.clock24)
     fun setLocal(enabled:Boolean){
@@ -176,7 +176,7 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
         else status="Android notification permission is off. Enable it in system settings."
     }
     val activeDelivery=allowDelivery && draft.localEnabled && canDeliver
-    fun setDigestTime()=timePicker(draft.digestMinute?:480){draft=draft.copy(digestMinute=it)}
+    fun setDigestTime()=timePicker(draft.digestMinute?:480,"Daily digest time"){draft=draft.copy(digestMinute=it)}
     BackHandler{back()}
     Column(Modifier.fillMaxSize().background(p.header).windowInsetsPadding(WindowInsets.safeDrawing).testTag("calendar-alert-settings")){
         val safeTop=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -193,7 +193,7 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
                 AlertGroup("DEFAULT EVENT ALERTS",p){
                     AlertRow("First Alert",p,leadLabel(draft.firstLead),action={option="first"})
                     AlertRow("Second Alert",p,leadLabel(draft.secondLead),action={option="second"})
-                    AlertRow("All-Day Events",p,time(draft.allDayMinute)+" on day of event",action={timePicker(draft.allDayMinute){draft=draft.copy(allDayMinute=it)}})
+                    AlertRow("All-Day Events",p,time(draft.allDayMinute)+" on day of event",action={timePicker(draft.allDayMinute,"All-day alert time"){draft=draft.copy(allDayMinute=it)}})
                     AlertRow("Time to Leave Alerts",p,
                         caption=draft.travelLead?.let{"$it min manual buffer"+if(activeDelivery)"" else " • delivery off"}
                             ?: "Choose your travel buffer; no live traffic",
@@ -258,36 +258,55 @@ internal fun CalendarAlertSettingsScreen(workspace:CalendarWorkspace,onSave:(Not
     }
     val leadOptions=listOf(null,0,5,10,15,30,60,120,1440)
     if(option in listOf("first","second","snooze")){
-        AlertDialog(onDismissRequest={option=""},title={Text(when(option){"first"->"First Alert";"second"->"Second Alert";else->"Snooze Duration"})},
-            text={Column(Modifier.heightIn(max=330.dp).verticalScroll(rememberScrollState())){
-                if(option=="snooze")listOf(1,5,10,15,30,60).forEach{v->Text("${v} minutes",Modifier.fillMaxWidth().clickable{draft=draft.copy(snoozeMinutes=v);option=""}.padding(vertical=11.dp))}
-                else leadOptions.forEach{v->Text(leadLabel(v),Modifier.fillMaxWidth().clickable{
-                    draft=if(option=="first")draft.copy(firstLead=v) else draft.copy(secondLead=v);option=""
-                }.padding(vertical=11.dp))}
-            }},confirmButton={TextButton(onClick={option=""}){Text("Cancel")}})
+        TactileModal(onDismissRequest={option=""}){
+            TactileHeader(when(option){"first"->"First Alert";"second"->"Second Alert";else->"Snooze Duration"})
+            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                if(option=="snooze")listOf(1,5,10,15,30,60).forEach{v->
+                    TactileOption("${v} minutes",glyph=TactileGlyph.Clock,cue=TactileCue.Check,selected=draft.snoozeMinutes==v,onClick={draft=draft.copy(snoozeMinutes=v);option=""})
+                } else leadOptions.forEach{v->
+                    TactileOption(leadLabel(v),glyph=TactileGlyph.Clock,cue=TactileCue.Check,
+                        selected=(if(option=="first")draft.firstLead else draft.secondLead)==v,onClick={
+                            draft=if(option=="first")draft.copy(firstLead=v) else draft.copy(secondLead=v);option=""
+                        })
+                }
+            }
+            TactileFooter(dismiss={TactileAction("Cancel",{option=""})})
+        }
     }
     if(option=="travel"){
-        AlertDialog(onDismissRequest={option=""},title={Text("Manual travel buffer")},
-            text={Column(Modifier.heightIn(max=330.dp).verticalScroll(rememberScrollState())){
-                Text("Choose how early to leave for timed events. Calendar doesn’t read your location or estimate travel traffic.",
-                    modifier=Modifier.padding(bottom=6.dp))
+        TactileModal(onDismissRequest={option=""}){
+            TactileHeader("Manual travel buffer","Choose how early to leave for timed events. No location access or live traffic.")
+            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 listOf(5,10,15,20,30,45,60,90,120).forEach{lead->
-                    Text("$lead minutes before",Modifier.fillMaxWidth().testTag("alerts-travel-lead-$lead")
-                        .clickable(role=Role.Button){draft=draft.copy(travelLead=lead);option=""}.padding(vertical=10.dp))
+                    TactileOption("$lead minutes before",glyph=TactileGlyph.Clock,cue=TactileCue.Check,selected=draft.travelLead==lead,
+                        modifier=Modifier.testTag("alerts-travel-lead-$lead"),onClick={draft=draft.copy(travelLead=lead);option=""})
                 }
-            }},confirmButton={TextButton(onClick={option=""}){Text("Cancel")}})
+            }
+            TactileFooter(dismiss={TactileAction("Cancel",{option=""})})
+        }
     }
     if(option=="quiet"){
-        AlertDialog(onDismissRequest={option=""},title={Text("Quiet Hours")},text={Text("Notifications are skipped during these hours, including snoozes.")},
-            confirmButton={TextButton(onClick={option="";timePicker(draft.quietStart?:1320){start->
-                timePicker(draft.quietEnd?:420){end->
+        TactileModal(onDismissRequest={option=""}){
+            TactileHeader("Quiet Hours","Notifications are skipped during these hours, including snoozes.")
+            TactileOption("Set hours",glyph=TactileGlyph.Clock,onClick={option="";timePicker(draft.quietStart?:1320,"Quiet hours start"){start->
+                timePicker(draft.quietEnd?:420,"Quiet hours end"){end->
                     if(start==end)status="Choose different start and end times." else draft=draft.copy(quietStart=start,quietEnd=end)
                 }
-            }}){Text("Set hours")}},dismissButton={TextButton(onClick={draft=draft.copy(quietStart=null,quietEnd=null);option=""}){Text("Turn off")}})
+            }})
+            TactileOption("Turn off",glyph=TactileGlyph.Clock,cue=TactileCue.None,onClick={draft=draft.copy(quietStart=null,quietEnd=null);option=""})
+            TactileFooter(dismiss={TactileAction("Cancel",{option=""})})
+        }
     }
     if(option=="quick"){
-        AlertDialog(onDismissRequest={option=""},title={Text("Unsaved alert preferences")},text={Text("Discard these changes and create an event?")},confirmButton={TextButton(onClick={option="";onQuickAdd()}){Text("Discard and continue")}},dismissButton={TextButton(onClick={option=""}){Text("Keep editing")}})
+        TactileAlert(onDismissRequest={option=""},title={Text("Unsaved alert preferences")},text={Text("Discard these changes and create an event?")},
+            confirmButton={TactileAction("Discard and continue",{option="";onQuickAdd()},dangerous=true)},dismissButton={TactileAction("Keep editing",{option=""})})
     }
-    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("Discard changes?")},text={Text("Your alert preferences have not been saved.")},confirmButton={TextButton(onClick={discard=false;onBack()}){Text("Discard")}},dismissButton={TextButton(onClick={discard=false}){Text("Keep editing")}})
-    if(status.isNotEmpty())AlertDialog(onDismissRequest={status=""},title={Text("Calendar alerts")},text={Text(status)},confirmButton={TextButton(onClick={status=""}){Text("OK")}})
+    if(discard)TactileAlert(onDismissRequest={discard=false},title={Text("Discard changes?")},text={Text("Your alert preferences have not been saved.")},
+        confirmButton={TactileAction("Discard",{discard=false;onBack()},dangerous=true)},dismissButton={TactileAction("Keep editing",{discard=false})})
+    if(status.isNotEmpty())TactileAlert(onDismissRequest={status=""},title={Text("Calendar alerts")},text={Text(status)},confirmButton={TactileAction("OK",{status=""},primary=true)})
+    pendingTime?.let{(initial,title,commit)->
+        TactileTimePicker(initial=initial,clock24=workspace.clock24,onDismissRequest={pendingTime=null},onConfirm={value->
+            pendingTime=null;commit(value)
+        },title=title)
+    }
 }

@@ -1,6 +1,5 @@
 package com.grapsee.calendar
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -223,7 +222,8 @@ internal fun CalendarConflictScreen(
     draft: Entry, events: List<Entry>, onClose: () -> Unit, onSettings: () -> Unit,
     onMove: (Int) -> Unit, onFind: () -> Unit, onKeep: () -> Unit,
 ) {
-    val colors = if (calendarDarkTheme()) conflictDark else conflictLight
+    val colors = conflictLight.copy(page=TactileIvory,well=TactileCream,card=TactileIvory,
+        border=TactileBorder,ink=TactileInk,muted=TactileMuted,blue=TactileCobalt)
     val workspace = LocalCalendarWorkspace.current
     val clock24 = workspace.clock24
     val deviceZone = ZoneId.systemDefault()
@@ -237,14 +237,11 @@ internal fun CalendarConflictScreen(
     val overlap = if (closestSpan != null && proposed != null) ConflictSpan(
         maxOf(closestSpan.start, proposed.start), minOf(closestSpan.end, proposed.end),
     ) else null
-    val safe = WindowInsets.safeDrawing
-    val safeTop = safe.asPaddingValues().calculateTopPadding()
-    BackHandler(onBack = onClose)
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.page).windowInsetsPadding(safe).testTag("calendar-conflict")) {
+    TactileLayer(onClose) {
         val compact = maxHeight < 650.dp || maxWidth > maxHeight
-        val stack = maxWidth < 356.dp || LocalDensity.current.fontScale > 1.27f
-        Column(Modifier.fillMaxSize()) {
-            if (!compact) Spacer(Modifier.height((41.5.dp - safeTop).coerceIn(0.dp, 24.dp)))
+        val stack = (maxWidth - 24.dp) < 356.dp || LocalDensity.current.fontScale > 1.27f
+        Column(Modifier.padding(horizontal=12.dp).widthIn(max=560.dp).fillMaxWidth()
+            .fillMaxHeight(if(compact) .96f else .93f).tactileCard().testTag("calendar-conflict")) {
             Row(Modifier.fillMaxWidth().heightIn(min = 47.dp).padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(31.dp, 43.dp).clickable(role = Role.Button, onClick = onClose)

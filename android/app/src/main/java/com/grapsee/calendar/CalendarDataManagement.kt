@@ -1,6 +1,5 @@
 package com.grapsee.calendar
 
-import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,13 +21,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -215,7 +214,6 @@ internal fun CalendarDataScreen(
     onOffline: () -> Unit, onAutoBackup: (Boolean) -> Unit,
 ) {
     val colors = if(calendarDarkTheme()) dataDark else dataLight
-    val context = LocalContext.current
     val available = remember(workspace.calendars) { workspace.calendars.map { it.id }.toSet() }
     var ids by remember(available) { mutableStateOf(available) }
     var pendingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -254,16 +252,10 @@ internal fun CalendarDataScreen(
         else "${from?.let(::dateLabel) ?: "First"} – ${through?.let(::dateLabel) ?: "Last"} • $recordsLabel"
     val names = workspace.calendars.filter { it.id in ids }.joinToString(", ") { it.name }
     fun redact() { notes=false; details=false }
-    fun datePicker(start: Boolean) {
-        val day=if(start) rangeStart else rangeEnd
-        fun noon(d:LocalDate) = Calendar.getInstance().apply { clear();set(d.year,d.monthValue-1,d.dayOfMonth,12,0,0) }.timeInMillis
-        DatePickerDialog(context,{_,year,month,number ->
-            val chosen=LocalDate.of(year,month+1,number).coerceIn(CALENDAR_FIRST_DAY,CALENDAR_LAST_DAY)
-            if(start) {rangeStart=chosen; if(rangeEnd<chosen)rangeEnd=chosen}
-            else {rangeEnd=chosen; if(rangeStart>chosen)rangeStart=chosen}
-        },day.year,day.monthValue-1,day.dayOfMonth).also {
-            it.datePicker.minDate=noon(CALENDAR_FIRST_DAY);it.datePicker.maxDate=noon(CALENDAR_LAST_DAY)
-        }.show()
+    fun updateCustomDate(start: Boolean, chosen: LocalDate) {
+        if(start) { rangeStart=chosen; if(rangeEnd<chosen) rangeEnd=chosen }
+        else { rangeEnd=chosen; if(rangeStart>chosen) rangeStart=chosen }
+        pane="custom"
     }
     fun applyRange(start: LocalDate?, end: LocalDate?) {
         if(from!=start || through!=end) redact()
@@ -359,94 +351,204 @@ internal fun CalendarDataScreen(
         }
     }
     }
+    val close: () -> Unit = { pane=null }
+    fun closeRestore() { restoreTarget=null; pane=null }
+    fun closeClear() { clearText=""; pane=null }
     when(pane) {
-        "format" -> AlertDialog(onDismissRequest={pane=null},title={Text("Export Format")},
-            text={Column { listOf(false to "iCalendar (.ics)",true to "Calendar JSON (.json)").forEach { (desired,label) ->
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(json==desired,role=Role.RadioButton,
-                    onClick={if(json!=desired)redact();json=desired;pane=null}),verticalAlignment=Alignment.CenterVertically) {
-                    RadioButton(selected=json==desired,onClick=null);Spacer(Modifier.width(8.dp));Text(label)
+        "format" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-format-dialog")) {
+            TactileHeader("Export Format","Choose a format before generating the file.")
+            DataModalBody {
+                TactileOption("iCalendar (.ics)","Standard calendar interchange",
+                    glyph=TactileGlyph.Calendar,cue=if(!json) TactileCue.Check else TactileCue.Arrow,
+                    selected=!json,modifier=Modifier.testTag("calendar-data-format-ics")) {
+                    if(json) redact()
+                    json=false
+                    pane=null
                 }
-            } }},
-            confirmButton={TextButton(onClick={pane=null}){Text("Cancel")}})
-        "calendars" -> AlertDialog(onDismissRequest={pane=null},title={Text("Calendars to Include")},
-            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
-                TextButton(onClick={pendingIds=if(pendingIds==available) emptySet() else available}) {
-                    Text(if(pendingIds==available) "Deselect all" else "Select all")
+                TactileOption("Calendar JSON (.json)","Structured saved event records",
+                    glyph=TactileGlyph.Layers,cue=if(json) TactileCue.Check else TactileCue.Arrow,
+                    selected=json,modifier=Modifier.testTag("calendar-data-format-json")) {
+                    if(!json) redact()
+                    json=true
+                    pane=null
+                }
+            }
+            TactileFooter(dismiss={ TactileAction("Cancel",close) })
+        }
+        "calendars" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-calendars-dialog")) {
+            val selectedAll=pendingIds==available
+            TactileHeader("Calendars to Include",dataCount(pendingIds.size,"calendar")+" selected")
+            DataModalBody {
+                TactileOption(if(selectedAll) "Deselect all" else "Select all",
+                    glyph=TactileGlyph.Layers,cue=if(selectedAll) TactileCue.Check else TactileCue.Add,
+                    modifier=Modifier.testTag("calendar-data-select-all")) {
+                    pendingIds=if(selectedAll) emptySet() else available
                 }
                 workspace.calendars.forEach { bucket ->
                     val selected=bucket.id in pendingIds
-                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(selected,role=Role.Checkbox,
-                        onValueChange={pendingIds=if(it) pendingIds+bucket.id else pendingIds-bucket.id}),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Checkbox(checked=selected,onCheckedChange=null)
-                        Spacer(Modifier.width(8.dp));Text(bucket.name)
+                    DataModalToggle(bucket.name,bucket.category.label,selected,Role.Checkbox,
+                        "calendar-data-bucket-${bucket.id}",TactileGlyph.Calendar) {
+                        pendingIds=if(selected) pendingIds-bucket.id else pendingIds+bucket.id
                     }
                 }
-            }},confirmButton={TextButton(onClick={if(ids!=pendingIds)redact();ids=pendingIds;pane=null}){Text("Done")}},
-            dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
-        "range" -> AlertDialog(onDismissRequest={pane=null},title={Text("Date Range")},
-            text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
-                val today=LocalDate.now().coerceIn(CALENDAR_FIRST_DAY,CALENDAR_LAST_DAY)
-                TextButton(onClick={applyRange(null,null)}){Text("All time")}
-                TextButton(onClick={applyRange(maxOf(CALENDAR_FIRST_DAY,today.minusDays(29)),today)}){Text("Last 30 days")}
-                TextButton(onClick={applyRange(today.withDayOfYear(1),today.withMonth(12).withDayOfMonth(31))}){Text("This year")}
-                TextButton(onClick={rangeStart=from ?: today;rangeEnd=through ?: today;pane="custom"}){Text("Custom range…")}
-            }},confirmButton={TextButton(onClick={pane=null}){Text("Cancel")}})
-        "custom" -> AlertDialog(onDismissRequest={pane=null},title={Text("Custom Date Range")},
-            text={ Column {
-                TextButton(onClick={datePicker(true)}) { Text("Start: ${dateLabel(rangeStart)}") }
-                TextButton(onClick={datePicker(false)}) { Text("End: ${dateLabel(rangeEnd)}") }
-                Text("Both dates are included.")
-            } },confirmButton={TextButton(onClick={applyRange(rangeStart,rangeEnd)}){Text("Apply")}},
-            dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+            }
+            TactileFooter(dismiss={ TactileAction("Cancel",close) },
+                confirm={ TactileAction("Done",{
+                    if(ids!=pendingIds) redact()
+                    ids=pendingIds
+                    pane=null
+                },primary=true) })
+        }
+        "range" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-range-dialog")) {
+            val today=LocalDate.now().coerceIn(CALENDAR_FIRST_DAY,CALENDAR_LAST_DAY)
+            val thisYear=today.withDayOfYear(1) to today.withMonth(12).withDayOfMonth(31)
+            val recent=maxOf(CALENDAR_FIRST_DAY,today.minusDays(29)) to today
+            TactileHeader("Date Range","Both selected dates are included.")
+            DataModalBody {
+                DataRangeOption("All time","Keeps any saved repeat rules",unbounded,"calendar-data-range-all") {
+                    applyRange(null,null)
+                }
+                DataRangeOption("Last 30 days","Includes today",from==recent.first && through==recent.second,
+                    "calendar-data-range-recent") { applyRange(recent.first,recent.second) }
+                DataRangeOption("This year","January through December",from==thisYear.first && through==thisYear.second,
+                    "calendar-data-range-year") { applyRange(thisYear.first,thisYear.second) }
+                TactileOption("Custom range…","Choose exact start and end dates",glyph=TactileGlyph.Calendar,
+                    modifier=Modifier.testTag("calendar-data-range-custom")) {
+                    rangeStart=from ?: today
+                    rangeEnd=through ?: today
+                    pane="custom"
+                }
+            }
+            TactileFooter(dismiss={ TactileAction("Cancel",close) })
+        }
+        "custom" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-custom-dialog")) {
+            TactileHeader("Custom Date Range","Both dates are included.")
+            DataModalBody {
+                TactileOption("Start",dateLabel(rangeStart),glyph=TactileGlyph.Calendar,
+                    modifier=Modifier.testTag("calendar-data-custom-start")) { pane="custom-start" }
+                TactileOption("End",dateLabel(rangeEnd),glyph=TactileGlyph.Calendar,
+                    modifier=Modifier.testTag("calendar-data-custom-end")) { pane="custom-end" }
+            }
+            TactileFooter(dismiss={ TactileAction("Cancel",close) },
+                confirm={ TactileAction("Apply",{applyRange(rangeStart,rangeEnd)},primary=true) })
+        }
+        "custom-start","custom-end" -> {
+            val start=pane=="custom-start"
+            TactileDatePicker(initial=if(start) rangeStart else rangeEnd,
+                first=CALENDAR_FIRST_DAY,last=CALENDAR_LAST_DAY,
+                onDismissRequest={pane="custom"},onConfirm={chosen -> updateCustomDate(start,chosen)},
+                title=if(start) "Choose Start Date" else "Choose End Date")
+        }
         "privacy" -> {
             var pendingNotes by remember(notes) { mutableStateOf(notes) }
             var pendingDetails by remember(details) { mutableStateOf(details) }
-            AlertDialog(onDismissRequest={pane=null},title={Text("Privacy & Sensitive Data")},
-                text={Column(Modifier.heightIn(max=310.dp).verticalScroll(rememberScrollState())) {
-                    Text("Files you save can be read by other apps. Turn on only what you want included.")
-                    DataToggle("Include event notes","Export full saved descriptions",pendingNotes,colors,
-                        "calendar-export-include-notes"){pendingNotes=it}
-                    DataToggle("Include locations & links","Export saved places and event URLs",pendingDetails,colors,
-                        "calendar-export-include-details"){pendingDetails=it}
-                }},confirmButton={TextButton(onClick={notes=pendingNotes;details=pendingDetails;pane=null}){Text("Done")}},
-                dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
-        }
-        "profile" -> AlertDialog(onDismissRequest={pane=null},title={Text("Local Calendar")},
-            text={Text("Calendar stores events locally and does not sync them to Grapsee. You choose where each export is saved.")},
-            confirmButton={TextButton(onClick={pane=null}){Text("Done")}})
-        "attachments" -> AlertDialog(onDismissRequest={pane=null},title={Text("Attachment Cache")},
-            text={Text("This Calendar does not store attachments. There is no cache to clear.")},
-            confirmButton={TextButton(onClick={pane=null}){Text("Done")}},
-            dismissButton={TextButton(onClick={pane=null;onOffline()}){Text("Offline & Storage")}})
-        "destination","sync" -> AlertDialog(onDismissRequest={pane=null},
-            title={Text(if(pane=="destination") "Backup Destination" else "System Calendar Sync")},
-            text={Text(if(pane=="destination") "Backups are stored privately on this device. Export a file if you want a separate copy."
-                else "No system calendar is connected. Grapsee does not read or change device-calendar entries.")},
-            confirmButton={TextButton(onClick={pane=null}){Text("Done")}})
-        "backups" -> AlertDialog(onDismissRequest={pane=null},title={Text("Restore from Backup")},
-            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
-                if(backups.isEmpty()) Text("There are no local backups to restore.")
-                backups.forEach { point ->
-                    TextButton(onClick={restoreTarget=point;pane="restore"}) { Text(point.display) }
+            TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-privacy-dialog")) {
+                TactileHeader("Privacy & Sensitive Data","Export files can be read by other apps. Include only what you want to share.")
+                DataModalBody {
+                    DataModalToggle("Include event notes","Export full saved descriptions",pendingNotes,Role.Switch,
+                        "calendar-export-include-notes",TactileGlyph.Edit){pendingNotes=!pendingNotes}
+                    DataModalToggle("Include locations & links","Export saved places and event URLs",pendingDetails,Role.Switch,
+                        "calendar-export-include-details",TactileGlyph.Lock){pendingDetails=!pendingDetails}
                 }
-            }},confirmButton={TextButton(onClick={pane=null}){Text("Cancel")}})
-        "restore" -> restoreTarget?.let { point -> AlertDialog(onDismissRequest={pane=null},title={Text("Restore this backup?")},
-            text={Text("${point.display}\n\nThis replaces saved events with the selected backup. Templates and settings stay unchanged.")},
-            confirmButton={TextButton(onClick={pane=null;restoreTarget=null;onRestore(point)}){Text("Restore")}},
-            dismissButton={TextButton(onClick={pane=null;restoreTarget=null}){Text("Cancel")}}) }
-        "clear" -> AlertDialog(onDismissRequest={pane=null;clearText=""},title={Text("Clear All Local Data?")},
-            text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
-                Text("This removes saved events after creating a private safety backup. Templates and settings stay unchanged; backups remain available.")
-                Spacer(Modifier.height(10.dp))
+                TactileFooter(dismiss={ TactileAction("Cancel",close) },
+                    confirm={ TactileAction("Done",{notes=pendingNotes;details=pendingDetails;pane=null},primary=true) })
+            }
+        }
+        "profile" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-profile-dialog")) {
+            TactileHeader("Local Calendar","Calendar stores events locally and does not sync them to Grapsee. You choose where each export is saved.",
+                status="Local-first")
+            TactileFooter(confirm={ TactileAction("Done",close,primary=true) })
+        }
+        "attachments" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-attachments-dialog")) {
+            TactileHeader("Attachment Cache","This Calendar does not store attachments. There is no cache to clear.")
+            DataModalBody {
+                TactileOption("Offline & Storage","View your saved local data",glyph=TactileGlyph.Layers) {
+                    pane=null
+                    onOffline()
+                }
+            }
+            TactileFooter(confirm={ TactileAction("Done",close,primary=true) })
+        }
+        "destination","sync" -> {
+            val destination=pane=="destination"
+            TactileModal(onDismissRequest=close,modifier=Modifier.testTag(
+                if(destination) "calendar-data-destination-dialog" else "calendar-data-sync-dialog")) {
+                if(destination) TactileHeader("Backup Destination",
+                    "Backups are stored privately on this device. Export a file if you want a separate copy.",status="On-device")
+                else TactileHeader("System Calendar Sync",
+                    "No system calendar is connected. Grapsee does not read or change device-calendar entries.",
+                    status="Not connected")
+                TactileFooter(confirm={ TactileAction("Done",close,primary=true) })
+            }
+        }
+        "backups" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-backups-dialog")) {
+            TactileHeader("Restore from Backup",if(backups.isEmpty()) "There are no local backups to restore."
+                else "Choose a local backup to review before restoring.")
+            DataModalBody {
+                backups.forEach { point ->
+                    TactileOption(point.display,"Saved events only",glyph=TactileGlyph.Clock,
+                        modifier=Modifier.testTag("calendar-data-backup-point-${point.key}")) {
+                        restoreTarget=point
+                        pane="restore"
+                    }
+                }
+            }
+            TactileFooter(dismiss={ TactileAction("Cancel",close) })
+        }
+        "restore" -> restoreTarget?.let { point ->
+            TactileModal(onDismissRequest=::closeRestore,modifier=Modifier.testTag("calendar-data-restore-dialog")) {
+                TactileHeader("Restore this backup?",
+                    "${point.display} • replaces saved events only. Templates and settings stay unchanged.")
+                TactileFooter(dismiss={ TactileAction("Cancel",::closeRestore) },
+                    confirm={ TactileAction("Restore",{closeRestore();onRestore(point)},primary=true) })
+            }
+        }
+        "clear" -> TactileModal(onDismissRequest=::closeClear,modifier=Modifier.testTag("calendar-data-clear-dialog")) {
+            TactileHeader("Clear All Local Data?",
+                "This removes saved events after creating a private safety backup. Templates and settings stay unchanged; backups remain available.")
+            DataModalBody {
                 OutlinedTextField(clearText,{clearText=it.take(10)},singleLine=true,label={Text("Type CLEAR to confirm")},
-                    modifier=Modifier.testTag("calendar-data-clear-text"))
-            }},confirmButton={TextButton(enabled=clearText=="CLEAR",onClick={pane=null;clearText="";onClear()}) {
-                Text("Clear local data",color=if(clearText=="CLEAR") colors.danger else colors.muted)
-            }},dismissButton={TextButton(onClick={pane=null;clearText=""}){Text("Cancel")}})
-        "all" -> AlertDialog(onDismissRequest={pane=null},title={Text("Export all calendar events?")},
-            text={Text("Save ${dataCount(events.size,"event")} as ${if(json) "JSON" else "iCalendar"}. Notes, locations and links are excluded. This does not include settings or backup files.")},
-            confirmButton={TextButton(onClick={pane=null;redact();onExport(CalendarDataSelection(available,json=json))}){Text("Choose where to save")}},
-            dismissButton={TextButton(onClick={pane=null}){Text("Cancel")}})
+                    modifier=Modifier.fillMaxWidth().testTag("calendar-data-clear-text"))
+            }
+            TactileFooter(
+                dismiss={ TactileAction("Cancel",::closeClear) },
+                confirm={ TactileAction("Clear local data",{
+                    if(clearText=="CLEAR") { closeClear(); onClear() }
+                },primary=true,enabled=clearText=="CLEAR",dangerous=true) },
+            )
+        }
+        "all" -> TactileModal(onDismissRequest=close,modifier=Modifier.testTag("calendar-data-export-all-dialog")) {
+            TactileHeader("Export all calendar events?",
+                "Save ${dataCount(events.size,"event")} as ${if(json) "JSON" else "iCalendar"}. Notes, locations and links are excluded. This does not include settings or backup files.")
+            TactileFooter(dismiss={ TactileAction("Cancel",close) },
+                confirm={ TactileAction("Choose where to save",{
+                    pane=null
+                    redact()
+                    onExport(CalendarDataSelection(available,json=json))
+                },primary=true,enabled=events.isNotEmpty()) })
+        }
     }
+}
+
+@Composable
+private fun DataRangeOption(title: String, subtitle: String, selected: Boolean, tag: String, action: () -> Unit) {
+    TactileOption(title,subtitle,glyph=TactileGlyph.Calendar,
+        cue=if(selected) TactileCue.Check else TactileCue.Arrow,selected=selected,
+        modifier=Modifier.testTag(tag),onClick=action)
+}
+
+@Composable
+private fun DataModalToggle(title: String, subtitle: String, checked: Boolean, kind: Role,
+                            tag: String, glyph: TactileGlyph, action: () -> Unit) {
+    TactileOption(title,subtitle,glyph=glyph,cue=if(checked) TactileCue.Check else TactileCue.None,
+        selected=checked,modifier=Modifier.testTag(tag).semantics {
+            role=kind
+            toggleableState=if(checked) ToggleableState.On else ToggleableState.Off
+        },onClick=action)
+}
+
+@Composable
+private fun ColumnScope.DataModalBody(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.weight(1f,fill=false).fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
 }
