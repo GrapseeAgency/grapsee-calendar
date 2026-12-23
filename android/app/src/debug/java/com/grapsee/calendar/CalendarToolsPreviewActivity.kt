@@ -5,50 +5,90 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
-/** Debug-only entry for realistic editor, search and local settings samples. */
+/** Debug-only isolated, editable examples for the real Calendar workspace screens. */
 class CalendarToolsPreviewActivity : MainActivity() {
-    private val date = LocalDate.of(2027, 1, 12)
-    override fun calendarDate(): LocalDate = date
+    override fun calendarDate(): LocalDate = calendarWorkspacePreviewDay
     override fun calendarMinute(): Int = 624
     override fun calendarStore(context: Context): Store = Store(context, FILE)
     override fun loadCalendar(store: Store): List<Entry> {
         val old = store.load()
         if (File(noBackupFilesDir, FILE).exists()) return old
-        val extra = listOf(
-            sample("workbench", "Design Review: Sample Workbench", date.plusDays(9), 840, 930, "Sample studio", "Walk through component states."),
-            sample("studio", "Monthly Design Review", date.plusDays(21), 600, 690, "Sample call", "Review the example prototype."),
-            sample("archive", "Design Review: Example Archive", date.minusDays(28), 600, 660, "Sample desk", "Local notes for the review."),
-            sample("navigation", "Design Review: Navigation", date.minusDays(53), 690, 750, "Sample desk", "Replace this text for a real project."),
-        )
-        val existing = agendaPreviewEvents().map { event ->
-            val id = UUID.nameUUIDFromBytes(("tools-" + event.id).encodeToByteArray()).toString()
-            if (event.id == "sample-prototype")
-                event.copy(id = id, title = "Prototype Design Review", location = "Sample studios / Desk A",
-                    url = "https://example.org/calendar-demo", notes = "Compare components and empty states. Keep decisions in the local calendar notes.")
-            else event.copy(id = id)
+        return calendarWorkspacePreviewEvents().also(store::save)
+    }
+
+    override fun workspaceDefaults(): CalendarWorkspace = calendarWorkspacePreviewDefaults()
+
+    private companion object {
+        // Leave prior preview storage, and the normal calendar file, untouched.
+        const val FILE = "calendar-tools-preview-v2.json"
+    }
+}
+
+internal val calendarWorkspacePreviewDay: LocalDate = LocalDate.of(2027, 1, 12)
+internal const val calendarWorkspacePreviewQuery = "Design Review"
+internal const val calendarWorkspacePreviewTitle = "Design Review: Interaction Pass"
+
+internal fun calendarWorkspacePreviewEvents(): List<Entry> {
+    val date = calendarWorkspacePreviewDay
+    fun key(id: String) = UUID.nameUUIDFromBytes(("tools-v2-" + id).encodeToByteArray()).toString()
+    fun sample(id: String, title: String, delta: Long, start: Int, end: Int, place: String, notes: String = "",
+               url: String = "", category: EventCategory = EventCategory.WORK, bucket: String? = null) =
+        Entry(key(id), title, date.plusDays(delta), start, end, notes, category, place, url, bucket).validate()
+    val reviewEvents = listOf(
+        sample("prototype", calendarWorkspacePreviewTitle, 0, 600, 690, "Sample Workshop / Studio B",
+            "Check the compact cards and compare the draft with yesterday’s outline. Record the final decisions before the sample handoff.",
+            "https://example.org/calendar-demo"),
+        sample("workbench", "Design Review: Grid and Spacing", 9, 840, 930, "Example studio"),
+        sample("studio", "Monthly Design Review: Workshop", 21, 600, 690, "Prototype room", "Plan the next sample workshop."),
+        sample("archive", "Design Review: Sample Accessibility", -28, 600, 660, "Sample desk"),
+        sample("navigation", "Design Review: Early Navigation", -53, 690, 750, "Example meeting room"),
+    )
+    val agenda = agendaPreviewEvents().filterNot { it.id == "sample-prototype" }
+        .map { it.copy(id = key(it.id)) }
+    // Real local records, not displayed counter overrides. Historical dates keep the sample month intact.
+    val targetCounts = mapOf("work" to 48, "personal" to 32, "focus" to 18, "family" to 11, "general" to 5)
+    val history = targetCounts.flatMap { (bucket, total) ->
+        val current = (agenda + reviewEvents).count { it.bucketId == bucket }
+        val category = if (bucket == "family") EventCategory.PERSONAL else EventCategory.fromWire(bucket)
+        List((total - current).coerceAtLeast(0)) { index ->
+            Entry(key("history-$bucket-$index"), "Sample local entry ${index + 1}",
+                LocalDate.of(2026, 7, 1).minusDays(index * 4L), null, null, "", category,
+                calendarId = bucket).validate()
         }
-        return (existing + extra).sortedWith(Entry.order).also(store::save)
     }
+    return (agenda + reviewEvents + history).sortedWith(Entry.order)
+}
 
-    private fun sample(id: String, title: String, day: LocalDate, start: Int, end: Int, location: String, notes: String): Entry =
-        Entry(UUID.nameUUIDFromBytes(("tools-$id").encodeToByteArray()).toString(), title, day, start, end,
-            notes, EventCategory.WORK, location)
-
-    override fun workspaceDefaults(): CalendarWorkspace {
-        fun template(id: String, title: String, kind: EventCategory, start: Int, end: Int, notes: String, count: Int) =
-            CalendarTemplate(id, title, kind, start, end, "", notes, "", kind.wire, count)
-        return CalendarWorkspace(
-            templates = listOf(
-                template("sample-plan", "Morning Review & Plan", EventCategory.WORK, 510, 555, "Review a sample outline.", 6),
-                template("sample-review", "Prototype Design Review", EventCategory.WORK, 600, 690, "Compare the example interaction.", 4),
-                template("sample-focus", "Reading Hour", EventCategory.FOCUS, 900, 1020, "Choose a practice chapter.", 3),
-                template("sample-music", "Music Practice", EventCategory.PERSONAL, 1080, 1140, "A quiet practice session.", 2),
-                template("sample-sync", "Project Debrief", EventCategory.WORK, 630, 660, "Short follow-up.", 0),
-                template("sample-welcome", "Project Welcome Session", EventCategory.WORK, 660, 720, "Review the sample materials.", 0),
-                template("sample-library", "Afternoon Library Time", EventCategory.PERSONAL, 840, 960, "Bring a sample reading list.", 0),
-            ),
-        )
-    }
-
-    private companion object { const val FILE = "calendar-tools-preview-v1.json" }
+internal fun calendarWorkspacePreviewDefaults(): CalendarWorkspace {
+    fun template(id: String, title: String, kind: EventCategory, start: Int, end: Int,
+                 location: String = "", notes: String = "", count: Int = 0) =
+        CalendarTemplate(id, title, kind, start, end, location, notes, "", kind.wire, count)
+    return CalendarWorkspace(
+        calendars = listOf(
+            CalendarBucket("work", "Work", EventCategory.WORK),
+            CalendarBucket("personal", "Personal", EventCategory.PERSONAL),
+            CalendarBucket("focus", "Studio Focus", EventCategory.FOCUS),
+            CalendarBucket("family", "Family", EventCategory.PERSONAL),
+            CalendarBucket("general", "Project Drafts", EventCategory.GENERAL),
+        ),
+        focusSets = listOf(
+            CalendarFocus("work-mode", "Work Mode", setOf("work", "personal", "focus", "family")),
+            CalendarFocus("personal-only", "Personal Only", setOf("personal", "family", "general")),
+            CalendarFocus("deep-work", "Deep Work", setOf("focus", "general")),
+        ),
+        activeFocus = "work-mode",
+        defaultCalendarId = "work",
+        theme = "light",
+        clock24 = false,
+        templates = listOf(
+            template("sample-plan", "Daily Studio Check-in", EventCategory.WORK, 510, 555, "Sample studio",
+                "Check the current examples and jot down the decisions to bring to the next rehearsal.", 6),
+            template("sample-review", "Design Review: Interaction Pass", EventCategory.WORK, 600, 690, "Sample workshop", count = 4),
+            template("sample-focus", "Quiet Focus Block", EventCategory.FOCUS, 900, 1020, notes = "Choose the draft you want to finish.", count = 3),
+            template("sample-music", "Sunday Planning", EventCategory.PERSONAL, 1080, 1140, notes = "Draft the local weekly plan.", count = 2),
+            template("sample-sync", "Weekly One-to-One", EventCategory.WORK, 630, 660, "Sample desk"),
+            template("sample-welcome", "Project Checkpoint", EventCategory.WORK, 660, 720, "Sample workshop"),
+            template("sample-library", "Sunday Lunch", EventCategory.PERSONAL, 840, 960, "Sample kitchen"),
+        ),
+    )
 }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +31,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -36,7 +40,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -46,20 +52,37 @@ import java.util.UUID
 private data class FindPalette(
     val paper: Color, val wash: Color, val card: Color, val stroke: Color,
     val field: Color, val ink: Color, val muted: Color, val blue: Color,
-    val selection: Color, val selectionLine: Color,
+    val selection: Color, val selectionLine: Color, val footer: Color,
 )
 @Composable private fun findPalette(): FindPalette = if (calendarDarkTheme()) {
     FindPalette(Color(0xff17191d), Color(0xff1e2025), Color(0xff25282e), Color(0xff42454a),
         Color(0xff292c33), Color(0xfff2f1ec), Color(0xffc5c4bd), Color(0xffacc8ff),
-        Color(0xff253650), Color(0xff60769b))
+        Color(0xff253650), Color(0xff60769b), Color(0xff25282e))
 } else {
-    FindPalette(Color(0xfffaf9f4), Color(0xfff7f4ed), Color(0xfffbfaf5), Color(0xffdcd7cd),
-        Color(0xfff0ede7), Color(0xff171814), Color(0xff615f57), Color(0xff2c5dbe),
-        Color(0xffedf4ff), Color(0xffb2c1dc))
+    FindPalette(Color(0xfffbfaf6), Color(0xfff8f5f0), Color(0xfffbfaf6), Color(0xffdcd7cf),
+        Color(0xfff3f0eb), Color(0xff171814), Color(0xff5e5a52), Color(0xff2c5dbe),
+        Color(0xffeff6fe), Color(0xffb3c2db), Color.White)
 }
 private val findInset = 14.dp
 private val findShape = RoundedCornerShape(10.dp)
-private val findButtonBlue = Color(0xff3164d8)
+private val findButtonBlue = Color(0xff3265dc)
+private val chipShape = RoundedCornerShape(8.dp)
+
+@Composable
+private fun findHeaderLead(compact: Boolean): Dp {
+    // Reference input and title center at y67/390 reference framebuffer.
+    val inset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    return if (compact) 0.dp else (45.dp - inset).coerceIn(0.dp, 22.dp)
+}
+
+@Composable
+private fun FindTextAction(text: String, ink: Color, modifier: Modifier = Modifier, action: () -> Unit) {
+    Box(modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = action),
+        contentAlignment = Alignment.Center) {
+        Text(text, color = ink, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
 
 private fun categoryInk(category: EventCategory): Color = when (category) {
     EventCategory.GENERAL -> Color(0xff738c90)
@@ -166,41 +189,45 @@ private enum class FindGlyph {
 
 @Composable private fun FindChip(
     text: String, palette: FindPalette, action: () -> Unit, active: Boolean = false,
-    dot: Color? = null, menu: Boolean = false, shaded: Boolean = false,
+    dot: Color? = null, menu: Boolean = false, shaded: Boolean = false, toggle: Boolean = false,
 ) {
-    Row(Modifier.heightIn(min = 28.dp).clip(findShape)
+    val interaction = if (toggle) Modifier.selectable(active, role = Role.Checkbox, onClick = action)
+        else Modifier.clickable(role = Role.Button, onClick = action)
+    Row(Modifier.widthIn(max = 216.dp).heightIn(min = 27.dp).clip(chipShape)
         .background(if (active) palette.selection else if (shaded) palette.field else palette.card)
-        .border(1.dp, if (active) palette.selectionLine else palette.stroke, findShape)
-        .clickable(role = Role.Button, onClick = action)
+        .border(0.75.dp, if (active) palette.selectionLine else palette.stroke, chipShape)
+        .then(interaction)
         .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (dot != null) Spacer(Modifier.size(7.dp).background(dot, CircleShape))
-        Text(text, color = if (active) palette.blue else palette.ink, fontSize = 11.5.sp, maxLines = 1)
+        Text(text, Modifier.weight(1f, fill = false), color = if (active) palette.blue else palette.ink,
+            fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menu) FindIcon(FindGlyph.DOWN, palette.muted, Modifier.size(12.dp))
     }
 }
 @Composable private fun FindFooter(text: String, palette: FindPalette, action: () -> Unit) {
-    HorizontalDivider(color = palette.stroke)
-    Box(Modifier.background(palette.paper).padding(horizontal = findInset, vertical = 10.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).shadow(1.dp, findShape).clip(findShape)
-            .background(palette.card).border(1.dp,palette.stroke,findShape)
+    HorizontalDivider(thickness = 0.75.dp, color = palette.stroke)
+    Box(Modifier.fillMaxWidth().background(palette.paper)
+        .padding(start = findInset, end = findInset, top = 10.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).shadow(1.dp, findShape).clip(findShape)
+            .background(palette.footer).border(0.75.dp,palette.stroke,findShape)
             .clickable(role = Role.Button, onClick = action).padding(horizontal = 11.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             FindIcon(FindGlyph.PLUS, palette.muted, Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
-            Text(text, color = palette.muted, fontSize = 12.sp)
+            Text(text, color = palette.muted, fontSize = 11.75.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 @Composable private fun FindFab(label: String, action: () -> Unit) {
-    Box(Modifier.size(44.dp).shadow(5.dp, CircleShape).clip(CircleShape).background(findButtonBlue)
+    Box(Modifier.size(42.dp).shadow(5.dp, CircleShape).clip(CircleShape).background(findButtonBlue)
         .clickable(role = Role.Button, onClick = action)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         FindIcon(FindGlyph.PLUS, Color.White, Modifier.size(22.dp))
     }
 }
 @Composable private fun FindSectionLabel(title: String, palette: FindPalette, modifier: Modifier = Modifier) {
-    Text(title, modifier.semantics { heading() }, color = palette.muted, fontSize = 11.sp)
+    Text(title, modifier.semantics { heading() }, color = palette.muted, fontSize = 11.sp, lineHeight = 14.sp)
 }
 private enum class FindDate(val label: String) {
     ANY("Any time"), UPCOMING("Upcoming"), TODAY("Today"), PAST("Past");
@@ -240,24 +267,32 @@ internal fun CalendarSearchScreen(
     val upcoming = matches.filter { it.day >= today }
     val past = matches.filter { it.day < today }.asReversed()
     val add = { onAdd(query.trim()) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(palette.paper).windowInsetsPadding(WindowInsets.safeDrawing)
+    BoxWithConstraints(Modifier.fillMaxSize().background(palette.paper).windowInsetsPadding(WindowInsets.safeDrawing)
         .imePadding().testTag("calendar.search.screen")) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp,end = 6.dp,top = 17.dp,bottom = 4.dp),
+        val compact = maxHeight < 340.dp
+        val veryShort = maxHeight < 185.dp
+        val narrow = maxWidth < 350.dp
+        Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp,end = 6.dp,top = findHeaderLead(compact)),
             verticalAlignment = Alignment.CenterVertically) {
-            FindIconButton(FindGlyph.BACK, "Back to calendar", palette.ink, onBack, 38)
-            Row(Modifier.weight(1f).heightIn(min = 31.dp).clip(findShape).background(palette.field)
-                .border(1.dp, palette.stroke, findShape).padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            FindIconButton(FindGlyph.BACK, "Back to calendar", palette.ink, onBack, if (narrow) 34 else 40)
+            Row(Modifier.weight(1f).heightIn(min = 30.dp).clip(chipShape).background(palette.field)
+                .border(0.75.dp, palette.stroke, chipShape).padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 FindIcon(FindGlyph.SEARCH, palette.muted, Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
                 BasicTextField(value=query, onValueChange={ query = it }, singleLine=true,
                     modifier=Modifier.weight(1f).testTag("search-query")
                         .semantics { contentDescription = "Search events" },
-                    textStyle=TextStyle(color=palette.ink,fontSize=13.sp),
-                    cursorBrush=SolidColor(palette.blue),
+                    textStyle=TextStyle(color=palette.ink,fontSize=13.sp,lineHeight=17.sp),
+                    cursorBrush=SolidColor(palette.ink),
+                    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                    keyboardActions=KeyboardActions(onSearch={ focus.clearFocus(); keyboard?.hide() }),
                     decorationBox={ inner ->
                         Box(Modifier.padding(vertical=6.dp)) {
-                            if (query.isEmpty()) Text("Search events", color=palette.muted, fontSize=13.sp)
+                            if (query.isEmpty()) Text("Search events", color=palette.muted, fontSize=13.sp, lineHeight=17.sp, maxLines=1, overflow=TextOverflow.Ellipsis)
                             inner()
                         }
                     })
@@ -269,14 +304,14 @@ internal fun CalendarSearchScreen(
                     }
                 }
             }
-            TextButton(modifier = Modifier.width(57.dp),onClick = onBack, contentPadding = PaddingValues(horizontal = 3.dp)) {
-                Text("Cancel", color = palette.ink, fontSize = 12.sp)
-            }
-            FindIconButton(FindGlyph.PROFILE, "Calendar settings", palette.muted, onSettings, 38)
+            FindTextAction("Cancel",palette.ink,Modifier.width(if (narrow) 46.dp else 60.dp),onBack)
+            FindIconButton(FindGlyph.PROFILE, "Calendar settings", palette.muted, onSettings, 34)
         }
-        HorizontalDivider(color = palette.stroke)
-        Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = findInset),
+        HorizontalDivider(thickness=0.75.dp,color=palette.stroke)
+        val filters: @Composable (Dp) -> Unit = { inset ->
+        Column(Modifier.fillMaxWidth().background(palette.paper).padding(top = 10.dp,bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset),
                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Box {
                     FindChip(calendarId?.let(bucketById::get)?.name ?: "All Calendars", palette,
@@ -300,26 +335,32 @@ internal fun CalendarSearchScreen(
                 listOf(EventCategory.WORK, EventCategory.PERSONAL, EventCategory.FOCUS, EventCategory.GENERAL)
                     .forEach { value ->
                         FindChip(value.label, palette, { category = if (category == value) null else value },
-                            active = category == value, dot = categoryInk(value))
+                            active = category == value, dot = categoryInk(value), toggle = true)
                     }
             }
-            Box(Modifier.padding(horizontal = findInset)) {
-                FindChip("Has Location",palette,{locationOnly = !locationOnly}, active=locationOnly)
+            Box(Modifier.padding(horizontal = inset)) {
+                FindChip("Has Location",palette,{locationOnly = !locationOnly},active=locationOnly,toggle=true)
             }
         }
-        HorizontalDivider(color = palette.stroke)
+        }
+        if (!compact) {
+            filters(findInset)
+            HorizontalDivider(thickness = 0.75.dp,color = palette.stroke)
+        }
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.wash)) {
             LazyColumn(Modifier.fillMaxSize().testTag("calendar.search.results"),
-                contentPadding=PaddingValues(start=findInset,end=findInset,top=17.dp,bottom=62.dp),
+                contentPadding=PaddingValues(start=findInset,end=findInset,top=if (compact) 0.dp else 19.dp,
+                    bottom=if (veryShort) 12.dp else 62.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                if (compact) item(key="filters") { filters(0.dp) }
                 if (upcoming.isNotEmpty()) {
-                    item { FindSectionLabel("UPCOMING MATCHES (${upcoming.size})",palette,Modifier.padding(vertical=3.dp)) }
+                    item { FindSectionLabel("UPCOMING MATCHES (${upcoming.size})",palette,Modifier.padding(top=2.dp)) }
                     items(upcoming, key={it.id}) { event ->
                         FindResult(event,bucketById[event.bucketId],palette,false) {onOpen(event)}
                     }
                 }
                 if (past.isNotEmpty()) {
-                    item { FindSectionLabel("PAST MATCHES (${past.size})",palette,Modifier.padding(top=10.dp,bottom=3.dp)) }
+                    item { FindSectionLabel("PAST MATCHES (${past.size})",palette,Modifier.padding(top=10.dp,bottom=2.dp)) }
                     items(past, key={it.id}) { event ->
                         FindResult(event,bucketById[event.bucketId],palette,true) {onOpen(event)}
                     }
@@ -330,9 +371,12 @@ internal fun CalendarSearchScreen(
                     Text("Try a different search or clear the filters.",color=palette.muted,fontSize=12.sp)
                 }
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(end=findInset,bottom=13.dp)) { FindFab("New event",add) }
+            if (!veryShort) Box(Modifier.align(Alignment.BottomEnd).padding(end=findInset,bottom=14.dp)) {
+                FindFab("New event",add)
+            }
         }
-        FindFooter(if (query.isBlank()) "Add event…" else "Add event for ${query.trim()}…",palette,add)
+        if (!compact) FindFooter(if (query.isBlank()) "Add event…" else "Add event for ${query.trim()}…",palette,add)
+        }
     }
 }
 
@@ -346,17 +390,17 @@ internal fun CalendarSearchScreen(
     val clock24 = LocalCalendarWorkspace.current.clock24
     Column(Modifier.fillMaxWidth().shadow(1.dp,findShape).clip(findShape).background(palette.card)
         .border(1.dp,palette.stroke,findShape).clickable(role=Role.Button,onClick=action)
-        .testTag("search-result-${event.id}").heightIn(min=79.dp).padding(horizontal=11.dp,vertical=11.dp),
-        verticalArrangement=Arrangement.spacedBy(7.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
+        .testTag("search-result-${event.id}").heightIn(min=79.dp).padding(horizontal=11.dp,vertical=10.dp),
+        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment=Alignment.Top) {
             Text("$date • ${clockRange(event, clock24)}",Modifier.weight(1f),color=palette.ink,
                 fontSize=11.5.sp,lineHeight=15.sp,fontWeight=FontWeight.Medium)
             span(event)?.let {
-                Text(it,Modifier.padding(start=7.dp),color=palette.muted,fontSize=10.5.sp)
+                Text(it,Modifier.padding(start=7.dp),color=palette.muted,fontSize=10.5.sp,lineHeight=15.sp,maxLines=1)
             }
         }
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-            Spacer(Modifier.width(3.dp).fillMaxHeight().background(categoryInk(category),CircleShape))
+            Spacer(Modifier.width(3.5.dp).fillMaxHeight().background(categoryInk(category),CircleShape))
             Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 Text(event.title,color=if(past) palette.muted else palette.ink,fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium)
                 Text(fields,color=palette.muted,fontSize=11.sp,lineHeight=16.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
@@ -398,18 +442,25 @@ internal fun CalendarSetsScreen(
     }
     val chooseAdd = { dialog="add" }
     BackHandler(onBack=onBack)
-    Column(Modifier.fillMaxSize().background(palette.paper).windowInsetsPadding(WindowInsets.safeDrawing)
+    BoxWithConstraints(Modifier.fillMaxSize().background(palette.paper).windowInsetsPadding(WindowInsets.safeDrawing)
         .testTag("calendar.sets.screen")) {
-        Row(Modifier.fillMaxWidth().padding(start=4.dp,end=6.dp,top=17.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
-            FindIconButton(FindGlyph.BACK,"Back to calendar",palette.ink,onBack,38,tag="calendars-back")
-            Text("Calendars & Focus Sets",Modifier.weight(1f),color=palette.ink,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
-            TextButton(modifier=Modifier.width(54.dp),onClick=chooseAdd,contentPadding=PaddingValues(horizontal=3.dp)) {
+        val compact = maxHeight < 340.dp
+        val narrow = maxWidth < 350.dp
+        Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start=4.dp,end=6.dp,top=findHeaderLead(compact)),
+            verticalAlignment=Alignment.CenterVertically) {
+            FindIconButton(FindGlyph.BACK,"Back to calendar",palette.ink,onBack,if(narrow) 34 else 38,tag="calendars-back")
+            Text("Calendars & Focus Sets",Modifier.weight(1f),color=palette.ink,fontSize=17.sp,lineHeight=21.sp,
+                fontWeight=FontWeight.SemiBold)
+            Row(Modifier.width(if(narrow) 45.dp else 54.dp).heightIn(min=44.dp)
+                .clickable(role=Role.Button,onClick=chooseAdd),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.Center) {
                 FindIcon(FindGlyph.PLUS,palette.blue,Modifier.size(15.dp)); Spacer(Modifier.width(3.dp))
-                Text("Add",color=palette.blue,fontSize=12.sp)
+                Text("Add",color=palette.blue,fontSize=12.sp,lineHeight=16.sp)
             }
-            FindIconButton(FindGlyph.PROFILE,"Calendar settings",palette.muted,onSettings,38)
+            FindIconButton(FindGlyph.PROFILE,"Calendar settings",palette.muted,onSettings,34)
         }
-        HorizontalDivider(color=palette.stroke)
+        HorizontalDivider(thickness=0.75.dp,color=palette.stroke)
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.wash)) {
             val sortedSets = state.focusSets.sortedBy { set ->
                 when(set.id) { "work-mode" -> 0; "personal-only" -> 1; "deep-work" -> 3; else -> 4 }
@@ -417,7 +468,7 @@ internal fun CalendarSetsScreen(
             val split = sortedSets.indexOfFirst { it.id != "work-mode" && it.id != "personal-only" }
                 .let { if (it < 0) sortedSets.size else it }
             LazyColumn(Modifier.fillMaxSize(),
-                contentPadding=PaddingValues(start=findInset,end=findInset,top=8.dp,bottom=62.dp),
+                contentPadding=PaddingValues(start=findInset,end=findInset,top=9.dp,bottom=62.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 item {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
@@ -425,7 +476,7 @@ internal fun CalendarSetsScreen(
                         FindSectionLabel("FOCUS SETS",palette)
                         Box(Modifier.heightIn(min=21.dp).clickable(role=Role.Button){manage=!manage},
                             contentAlignment=Alignment.CenterEnd) {
-                            Text(if(manage) "Done" else "Manage",color=palette.muted,fontSize=11.sp)
+                            Text(if(manage) "Done" else "Manage",color=palette.muted,fontSize=11.sp,lineHeight=14.sp)
                         }
                     }
                 }
@@ -445,14 +496,14 @@ internal fun CalendarSetsScreen(
                         if(manage) openFocus(set) else onChange(state.copy(activeFocus=set.id))
                     }
                 }
-                item { FindSectionLabel("LOCAL CALENDARS",palette,Modifier.padding(top=10.dp,bottom=2.dp)) }
                 item {
+                    FindSectionLabel("LOCAL CALENDARS",palette,Modifier.padding(top=10.dp,bottom=4.dp))
                     Column(Modifier.fillMaxWidth().shadow(1.dp,findShape).clip(findShape)
                         .background(palette.card).border(1.dp,palette.stroke,findShape)) {
                         state.calendars.forEachIndexed { index, bucket ->
-                            if(index>0) HorizontalDivider(color=palette.stroke)
+                            if(index>0) HorizontalDivider(thickness=0.75.dp,color=palette.stroke)
                             val checked=bucket.id in selectedIds
-                            Row(Modifier.fillMaxWidth().heightIn(min=46.dp).toggleable(
+                            Row(Modifier.fillMaxWidth().heightIn(min=45.dp).toggleable(
                                 value=checked,role=Role.Checkbox,onValueChange={flip(bucket.id)})
                                 .padding(start=11.dp,end=5.dp,top=4.dp,bottom=4.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
@@ -461,10 +512,10 @@ internal fun CalendarSetsScreen(
                                 Spacer(Modifier.size(12.dp).background(categoryInk(bucket.category),CircleShape))
                                 Spacer(Modifier.width(9.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(bucket.name,color=palette.ink,fontSize=13.sp,fontWeight=FontWeight.Medium)
-                                    Text(bucket.category.label + " • Local",color=palette.muted,fontSize=11.sp)
+                                    Text(bucket.name,color=palette.ink,fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium)
+                                    Text(bucket.category.label + " • Local",color=palette.muted,fontSize=11.sp,lineHeight=14.sp)
                                 }
-                                Text(findCount(countById[bucket.id] ?: 0),color=palette.muted,fontSize=11.sp)
+                                Text(findCount(countById[bucket.id] ?: 0),color=palette.muted,fontSize=11.sp,lineHeight=14.sp,maxLines=1)
                                 if(manage) TextButton(onClick={openCalendar(bucket)},contentPadding=PaddingValues(horizontal=4.dp)) {
                                     Text("Edit",color=palette.blue,fontSize=11.sp)
                                 } else Spacer(Modifier.width(5.dp))
@@ -473,31 +524,27 @@ internal fun CalendarSetsScreen(
                     }
                 }
                 item {
-                    FindSectionLabel("DEVICE & SYSTEM CALENDARS (READ-ONLY)",palette,Modifier.padding(top=10.dp,bottom=8.dp))
-                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).shadow(1.dp,findShape).clip(findShape)
-                        .background(palette.card).border(1.dp,palette.stroke,findShape).padding(horizontal=11.dp,vertical=7.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Not connected",color=palette.ink,fontSize=13.sp,fontWeight=FontWeight.Medium)
-                            Text("Device calendars and contacts are not read by Grapsee.",
-                                color=palette.muted,fontSize=11.sp)
-                        }
-                        Spacer(Modifier.width(7.dp))
-                        FindIcon(FindGlyph.LOCK,palette.muted,Modifier.size(16.dp))
+                    FindSectionLabel("DEVICE & SYSTEM CALENDARS (READ-ONLY)",palette,Modifier.padding(top=10.dp,bottom=5.dp))
+                    Column(Modifier.fillMaxWidth().shadow(1.dp,findShape).clip(findShape)
+                        .background(palette.card).border(0.75.dp,palette.stroke,findShape)) {
+                        UnconnectedCalendar("Holidays","No device holiday calendar connected",palette)
+                        HorizontalDivider(thickness=0.75.dp,color=palette.stroke)
+                        UnconnectedCalendar("Birthdays","Contacts are not read by Grapsee",palette)
                     }
                 }
                 item {
-                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.padding(top=4.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         FindChip("Add Calendar…",palette,{openCalendar()})
                         FindChip("Create New Focus Set…",palette,{openFocus()})
                     }
                 }
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(end=findInset,bottom=13.dp)) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end=findInset,bottom=14.dp)) {
                 FindFab("Add calendar or focus set",chooseAdd)
             }
         }
-        FindFooter("Add new calendar…",palette,{openCalendar()})
+        if(!compact) FindFooter("Add new calendar…",palette,{openCalendar()})
+        }
     }
     when(dialog) {
         "add" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Add")},
@@ -569,6 +616,22 @@ internal fun CalendarSetsScreen(
     }
 }
 
+@Composable private fun UnconnectedCalendar(title: String, detail: String, palette: FindPalette) {
+    Row(Modifier.fillMaxWidth().heightIn(min=45.dp).padding(horizontal=11.dp,vertical=5.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        FindIcon(FindGlyph.GRID,palette.muted,Modifier.size(16.dp))
+        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.size(12.dp).background(palette.stroke,CircleShape))
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title,color=palette.ink,fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium)
+            Text(detail,color=palette.muted,fontSize=11.sp,lineHeight=14.sp)
+        }
+        Spacer(Modifier.width(7.dp))
+        FindIcon(FindGlyph.LOCK,palette.muted,Modifier.size(16.dp))
+    }
+}
+
 @Composable private fun CheckMark(checked: Boolean,palette: FindPalette,circle: Boolean) {
     val shape=if(circle) CircleShape else RoundedCornerShape(4.dp)
     Box(Modifier.size(16.dp).clip(shape).background(if(checked) findButtonBlue else Color.Transparent)
@@ -603,8 +666,8 @@ internal fun CalendarSetsScreen(
         FindIcon(secondaryIcon,palette.muted,Modifier.size(17.dp))
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
-            Text(name,color=palette.ink,fontSize=13.sp,fontWeight=FontWeight.Medium)
-            Text(description,color=palette.muted,fontSize=11.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text(name,color=palette.ink,fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium)
+            Text(description,color=palette.muted,fontSize=11.sp,lineHeight=14.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
         }
         if(selected) CheckMark(true,palette,true)
     }
