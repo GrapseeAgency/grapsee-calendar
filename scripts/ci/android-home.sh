@@ -53,8 +53,11 @@ adb install -r -t "$root/android/app/build/outputs/apk/androidTest/debug/app-deb
 test_class=com.grapsee.calendar.CalendarHomeInstrumentedTest
 adb shell am instrument -w -r -e class "$test_class" \
   com.grapsee.calendar.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$temp/instrument.txt"
-grep -Eq '^OK \([1-9][0-9]* tests?\)' "$temp/instrument.txt"
+grep -Eq '^OK \(2 tests\)' "$temp/instrument.txt"
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$temp/instrument.txt"; then exit 1; fi
 adb pull /sdcard/Android/data/com.grapsee.calendar/files/Pictures/calendar-home-android.png "$CALENDAR_VISUAL_DIR/android-home.png"
 python3 "$root/scripts/ci/screen_receipt.py" receipt "$CALENDAR_VISUAL_DIR/android-home.png" \
   --platform android --device "Android API 35 emulator, 443 dpi" --expected 1080x2388
+adb pull /sdcard/Android/data/com.grapsee.calendar/files/Pictures/calendar-agenda-android.png "$CALENDAR_VISUAL_DIR/android-agenda.png"
+python3 "$root/scripts/ci/screen_receipt.py" receipt "$CALENDAR_VISUAL_DIR/android-agenda.png" \
+  --platform android --screen agenda --device "Android API 35 emulator, 443 dpi" --expected 1080x2388

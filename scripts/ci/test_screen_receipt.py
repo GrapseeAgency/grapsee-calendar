@@ -24,6 +24,23 @@ class CaptureGateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 test_id({'testNodes':bad})
 
+    def test_agenda_selection_and_attachment_while_other_test_fails(self):
+        agenda = {'nodeType':'Test Case', 'nodeIdentifier':'CalendarJourneyUITests/testCalendarAgendaScreenshot()', 'result':'Passed'}
+        home = dict(agenda, nodeIdentifier='CalendarJourneyUITests/testCalendarHomeScreenshot()', result='Failed')
+        data = {'testNodes':[agenda, home]}
+        self.assertEqual(test_id(data, 'agenda'), agenda['nodeIdentifier'])
+        with self.assertRaises(ValueError):
+            test_id(data, 'home')
+        with tempfile.TemporaryDirectory() as t:
+            folder = Path(t)
+            (folder/'shown.png').write_bytes(png())
+            selection = [{'attachments':[{'exportedFileName':'shown.png', 'suggestedHumanReadableName':'calendar-agenda-reference-ios'}]}]
+            (folder/'manifest.json').write_text(json.dumps(selection))
+            with self.assertRaises(ValueError):
+                export_ios(folder, folder/'actual.png', 'home')
+            export_ios(folder, folder/'actual.png', 'agenda')
+            self.assertEqual(dimensions(folder/'actual.png'), (2,3))
+
     def test_png(self):
         with tempfile.TemporaryDirectory() as t:
             p = Path(t)/'x'

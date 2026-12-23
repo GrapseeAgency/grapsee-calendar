@@ -34,15 +34,17 @@ def dimensions(path):
         raise ValueError('Missing or wrong orientation capture')
     return dim
 
-def test_id(tree):
+def test_id(tree, screen='home'):
     """Read the test's real identifier rather than guessing a toolchain-specific prefix."""
+    names = {'home': 'testCalendarHomeScreenshot', 'agenda': 'testCalendarAgendaScreenshot'}
+    expected = 'CalendarJourneyUITests/' + names[screen]
     found = []
     def visit(node):
         if not isinstance(node, dict):
             return
         key = node.get('nodeIdentifier','')
         if (node.get('nodeType') == 'Test Case' and
-                key.rstrip('()').endswith('CalendarJourneyUITests/testCalendarHomeScreenshot') and
+                key.rstrip('()').endswith(expected) and
                 node.get('result') == 'Passed'):
             found.append(key)
         for child in node.get('children', []):
@@ -50,20 +52,21 @@ def test_id(tree):
     for node in tree.get('testNodes', []):
         visit(node)
     if len(found) != 1:
-        raise ValueError(f'Expected one passing Home UI test; got {len(found)}')
+        raise ValueError(f'Expected one passing {screen} UI test; got {len(found)}')
     return found[0]
 
-def export_ios(directory, dst):
+def export_ios(directory, dst, screen='home'):
     suites = json.loads((directory/'manifest.json').read_text())
     matches = []
+    prefix = f'calendar-{screen}-reference-ios'
     for s in suites:
         for a in s.get('attachments', []):
             name = a.get('suggestedHumanReadableName','')
             filename = a.get('exportedFileName','')
-            if name.startswith('calendar-home-reference-ios') and filename.endswith('.png') and Path(filename).name == filename:
+            if name.startswith(prefix) and filename.endswith('.png') and Path(filename).name == filename:
                 matches.append(directory/filename)
     if len(matches) != 1:
-        raise ValueError(f'Expected exactly one named Calendar Home attachment; found {len(matches)}')
+        raise ValueError(f'Expected exactly one named Calendar {screen} attachment; found {len(matches)}')
     dimensions(matches[0])
     shutil.copyfile(matches[0], dst)
 
@@ -73,23 +76,26 @@ def main():
     e = commands.add_parser('ios-attachment')
     e.add_argument('directory', type=Path)
     e.add_argument('destination', type=Path)
+    e.add_argument('--screen', choices=('home','agenda'), default='home')
     i = commands.add_parser('ios-test-id')
     i.add_argument('tree', type=Path)
+    i.add_argument('--screen', choices=('home','agenda'), default='home')
     r = commands.add_parser('receipt')
     r.add_argument('capture', type=Path)
     r.add_argument('--platform', choices=('android','ios'), required=True)
     r.add_argument('--device', required=True)
+    r.add_argument('--screen', choices=('home','agenda'), default='home')
     r.add_argument('--expected', help='Exact physical pixel dimensions, if configured')
     args = parser.parse_args()
     if args.mode == 'ios-test-id':
-        return print(test_id(json.loads(args.tree.read_text())))
+        return print(test_id(json.loads(args.tree.read_text()), args.screen))
     if args.mode == 'ios-attachment':
-        return export_ios(args.directory, args.destination)
+        return export_ios(args.directory, args.destination, args.screen)
     width, height = dimensions(args.capture)
     if args.expected and f'{width}x{height}' != args.expected:
         raise ValueError(f'Wrong capture size: {width}x{height} vs {args.expected}')
     data = dict(platform=args.platform, device=args.device, width=width, height=height,
-                fixture_date='2027-01-12', theme='light', file=args.capture.name,
+                screen=args.screen, fixture_date='2027-01-12', theme='light', file=args.capture.name,
                 git_sha=os.environ.get('GITHUB_SHA'), run_id=os.environ.get('GITHUB_RUN_ID'),
                 sha256=hashlib.sha256(args.capture.read_bytes()).hexdigest())
     args.capture.with_suffix('.json').write_text(json.dumps(data, indent=2)+'\n')

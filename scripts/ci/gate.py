@@ -56,7 +56,7 @@ def android(folder):
 
 
 def ios(summary, *, ui=False):
-    floor, suite = (5, 'UI tests') if ui else (8, 'package tests')
+    floor, suite = (7, 'UI tests') if ui else (8, 'package tests')
     passed = summary["passedTests"]
     devices = [e["device"].get("platform") for e in summary["devicesAndConfigurations"]]
     if not devices or any(platform != "iOS Simulator" for platform in devices):

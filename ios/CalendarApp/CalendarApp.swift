@@ -29,7 +29,12 @@ struct GrapseeCalendarApp: App {
         }
         folder = support.appendingPathComponent("GrapseeCalendarUITests", isDirectory: true)
           .appendingPathComponent(fixture.uuidString, isDirectory: true)
-        if ProcessInfo.processInfo.environment["GRAPSEE_CALENDAR_HOME_PREVIEW"] == "1" {
+        if ProcessInfo.processInfo.environment["GRAPSEE_CALENDAR_AGENDA_PREVIEW"] == "1" {
+          folder = support.appendingPathComponent("GrapseeCalendarAgendaUITests", isDirectory: true)
+            .appendingPathComponent(fixture.uuidString, isDirectory: true)
+          day = Days.date("2027-01-12")!
+          preview = Self.referenceFixture(agenda: true)
+        } else if ProcessInfo.processInfo.environment["GRAPSEE_CALENDAR_HOME_PREVIEW"] == "1" {
           day = Days.date("2027-01-12")!
           preview = Self.referenceFixture()
         } else {
@@ -57,7 +62,7 @@ struct GrapseeCalendarApp: App {
   }
 
   #if DEBUG && targetEnvironment(simulator)
-    private static func referenceFixture() -> [PlanEvent] {
+    private static func referenceFixture(agenda: Bool = false) -> [PlanEvent] {
       let selected = "2027-01-12"
       func entry(_ number: Int, _ title: String, _ notes: String, _ day: String,
                  _ start: Int?, _ end: Int?, _ category: CalendarCategory) -> PlanEvent {
@@ -71,6 +76,17 @@ struct GrapseeCalendarApp: App {
         entry(3, "Midday music break", "Practice a new rhythm", selected, 750, 810, .personal),
         entry(4, "Reading Hour: Color and Typography", "Read one sample chapter", selected, 900, 990, .focus),
       ]
+      if agenda {
+        // Fictional data, isolated from the normal calendar and Month fixture.
+        return events + [
+          entry(5, "Earlier sample plan", "", "2027-01-11", 540, 570, .general),
+          entry(6, "Weekly Build Review", "Call / Project Notes", "2027-01-13", 540, 600, .work),
+          entry(7, "Afternoon Reading", "Library nook", "2027-01-13", 840, 900, .personal),
+          entry(8, "Project Welcome Session", "Video call", "2027-01-14", 660, 720, .work),
+          entry(9, "Planning Debrief", "Team space", "2027-01-15", 630, 690, .work),
+          entry(10, "Evening Music & Puzzles", "Neighborhood Café", "2027-01-15", 1110, 1260, .personal),
+        ]
+      }
       for date in [1, 5, 6, 7, 8, 13, 15, 18, 19, 21, 25, 26, 27, 28] {
         for (index, category) in [CalendarCategory.work, .personal, .focus].enumerated()
           where date != 18 || category != .personal
@@ -152,6 +168,7 @@ struct CalendarHome: View {
   @State private var panel: HomePanel?
   @State private var query = ""
   @State private var jumpDay: Date
+  @State private var agendaScrollRequest = 0
   @State private var visible = Set(CalendarCategory.allCases)
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -190,20 +207,67 @@ struct CalendarHome: View {
   private var today: Date { book.homeToday }
   private var filtered: [PlanEvent] { book.events.filter { visible.contains($0.displayCategory) } }
   private var byDay: [String: [PlanEvent]] { Dictionary(grouping: filtered, by: \.day) }
+  private var toolbarTitle: String { mode == .agenda ? "Agenda" : Days.display(day, "MMMMyyyy") }
+  private static let agendaTop = "calendar.agenda.scroll.top"
   private var monthKey: String { Days.monthKey(day) }
 
   var body: some View {
     NavigationStack {
       GeometryReader { viewport in
+        homeSurface(viewportSize: viewport.size)
+      }
+      .toolbar(.hidden, for: .navigationBar)
+    }
+    .tint(blue)
+    .task { book.open() }
+    .sheet(item: $editing) { item in
+      Editor(item: item, book: book) { newDay in
+        if mode != .agenda { day = newDay }
+        editing = nil
+      }
+    }
+    .sheet(item: $panel) { item in panelView(item) }
+    .alert("Calendar unavailable", isPresented: Binding(
+      get: { book.error != nil }, set: { if !$0 { book.error = nil } })
+    ) {
+      Button("OK") { book.error = nil }
+    } message: {
+      Text(book.error ?? "")
+    }
+  }
+
+  private func homeSurface(viewportSize: CGSize) -> some View {
+    VStack(spacing: 0) {
+      if mode == .agenda {
+        header(viewportWidth: viewportSize.width)
+        separator
+      }
+      ScrollViewReader { proxy in
         ScrollView {
-          VStack(spacing: 0) {
-            header(viewportWidth: viewport.size.width)
-            separator
-            content(viewportSize: viewport.size)
+          if mode == .agenda {
+            agendaTimeline
+          } else {
+            VStack(spacing: 0) {
+              header(viewportWidth: viewportSize.width)
+              separator
+              content(viewportSize: viewportSize)
+            }
           }
         }
         .id(mode)
-        .background(agendaPaper)
+        .background {
+          if mode == .agenda {
+            LinearGradient(
+              colors: [agendaPaper, dark ? Color(white: 0.12) : paper],
+              startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+          } else {
+            agendaPaper
+          }
+        }
+        .onChange(of: agendaScrollRequest) { _ in
+          if mode == .agenda { proxy.scrollTo(Self.agendaTop, anchor: .top) }
+        }
         .overlay(alignment: .bottomTrailing) {
           if book.ready && !typeSize.isAccessibilitySize {
             Button(action: addEvent) {
@@ -216,27 +280,10 @@ struct CalendarHome: View {
               .accessibilityIdentifier("calendar.fab").padding(.trailing, 14).padding(.bottom, 9)
           }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { quickAdd }
-        .background(paper.ignoresSafeArea())
-      }
-      .toolbar(.hidden, for: .navigationBar)
-    }
-    .tint(blue)
-    .task { book.open() }
-    .sheet(item: $editing) { item in
-      Editor(item: item, book: book) { newDay in
-        day = newDay
-        editing = nil
       }
     }
-    .sheet(item: $panel) { item in panelView(item) }
-    .alert("Calendar unavailable", isPresented: Binding(
-      get: { book.error != nil }, set: { if !$0 { book.error = nil } })
-    ) {
-      Button("OK") { book.error = nil }
-    } message: {
-      Text(book.error ?? "")
-    }
+    .safeAreaInset(edge: .bottom, spacing: 0) { quickAdd }
+    .background(paper.ignoresSafeArea())
   }
 
   private var separator: some View {
@@ -251,10 +298,10 @@ struct CalendarHome: View {
     return VStack(alignment: .leading, spacing: large ? 4 : 0) {
       HStack(spacing: 0) {
         Menu {
-          Button { day = Days.stepMonth(day, -1) } label: {
+          Button { selectDay(Days.stepMonth(day, -1)) } label: {
             Label("Previous month", systemImage: "chevron.left")
           }.disabled(monthKey == "1900-01")
-          Button { day = Days.stepMonth(day, 1) } label: {
+          Button { selectDay(Days.stepMonth(day, 1)) } label: {
             Label("Next month", systemImage: "chevron.right")
           }.disabled(monthKey == "2100-12")
           Button { jumpDay = day; panel = .jump } label: {
@@ -262,12 +309,14 @@ struct CalendarHome: View {
           }
         } label: {
           HStack(spacing: 6) {
-            Text(Days.display(day, "MMMMyyyy")).font(.system(size: titleFont, weight: .semibold))
+            Text(toolbarTitle).font(.system(size: titleFont, weight: .semibold))
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
               .foregroundStyle(.secondary).accessibilityHidden(true)
           }.frame(minHeight: toolbarHeight).contentShape(Rectangle())
         }.foregroundStyle(.primary)
-          .accessibilityLabel(Days.display(day, "MMMMyyyy"))
+          .accessibilityLabel(toolbarTitle)
+          .accessibilityValue(mode == .agenda ? Days.display(day, "MMM d yyyy") : "")
+          .accessibilityHint("Open date navigation")
           .accessibilityIdentifier("calendar.month")
         Spacer(minLength: 0)
         toolbarButton("Search events", id: "calendar.search", width: iconWidth, height: toolbarHeight) {
@@ -295,7 +344,7 @@ struct CalendarHome: View {
         }
       }.padding(.trailing, -6)
       Button {
-        day = today
+        selectDay(today)
       } label: {
         Text("Today").font(.system(size: smallFont, weight: .semibold)).foregroundStyle(mutedBlue)
           .padding(.horizontal, 11).padding(.vertical, 5)
@@ -370,7 +419,7 @@ struct CalendarHome: View {
       separator
       agendaSection(day, entries: byDay[Days.key(day)] ?? [], dayTitle: true)
     case .agenda:
-      periodAgenda(title: Days.display(day, "MMMMyyyy"), dates: nil)
+      agendaTimeline
     case .day:
       periodAgenda(title: "Day", dates: [day])
     case .threeDays:
@@ -461,6 +510,44 @@ struct CalendarHome: View {
     .contentShape(Rectangle())
   }
 
+  private var agendaTimeline: some View {
+    let start = Days.key(day)
+    let grouped = byDay
+    let dates = grouped.keys.filter { $0 >= start }.sorted()
+    return VStack(spacing: 0) {
+      Color.clear.frame(height: 0).accessibilityHidden(true).id(Self.agendaTop)
+      LazyVStack(alignment: .leading, spacing: 11) {
+        if !book.ready {
+          Button("Retry opening calendar") { book.open() }.buttonStyle(.bordered)
+        } else if dates.isEmpty {
+          VStack(alignment: .leading, spacing: 5) {
+            Text("No events from this date").font(.headline)
+            Text("Add an event or choose an earlier date.").font(.subheadline).foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12).background(card)
+        } else {
+          ForEach(dates, id: \.self) { key in
+            if let date = Days.date(key) {
+              let entries = grouped[key, default: []]
+              VStack(alignment: .leading, spacing: 7) {
+                agendaHeader(date, entries: entries, includesToday: true, showDuration: false)
+                VStack(spacing: 9) {
+                  ForEach(entries) { event in
+                    eventRow(event, reservesFAB: false, minimumHeight: 50)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      // Let the final card scroll clear of the floating add button.
+      .padding(.horizontal, 14).padding(.top, 9).padding(.bottom, 60)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   private func agendaSection(_ date: Date, entries: [PlanEvent], dayTitle: Bool) -> some View {
     VStack(alignment: .leading, spacing: 9) {
       agendaHeader(date, entries: entries, includesToday: dayTitle)
@@ -482,16 +569,19 @@ struct CalendarHome: View {
       .frame(maxWidth: .infinity, alignment: .leading).background(agendaPaper)
   }
 
-  private func agendaHeader(_ date: Date, entries: [PlanEvent], includesToday: Bool) -> some View {
+  private func agendaHeader(
+    _ date: Date, entries: [PlanEvent], includesToday: Bool, showDuration: Bool = true
+  ) -> some View {
     let isToday = includesToday && date == today
     let count = entries.count == 1 ? "1 event" : "\(entries.count) events"
     let minutes = entries.reduce(0) { $0 + $1.durationMinutes }
-    let summary = minutes > 0 ? count + " • " + duration(minutes) : count
+    let summary = showDuration && minutes > 0 ? count + " • " + duration(minutes) : count
     let title = Text(Days.display(date, "EEEEMMMMd") + (isToday ? " • Today" : ""))
       .font(.system(size: eventFont + 0.5, weight: .semibold))
       .accessibilityAddTraits(.isHeader)
+      .accessibilityIdentifier("calendar.agenda.day." + Days.key(date))
     let meta = Text(summary).font(.system(size: smallFont)).foregroundStyle(.secondary)
-      .accessibilityIdentifier("calendar.summary")
+      .accessibilityIdentifier(showDuration ? "calendar.summary" : "calendar.agenda.count." + Days.key(date))
     return Group {
       if typeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 3) { title; meta }
@@ -512,7 +602,7 @@ struct CalendarHome: View {
       .shadow(color: .black.opacity(dark ? 0.13 : 0.09), radius: 1.4, y: 1.5)
   }
 
-  private func eventRow(_ event: PlanEvent, reservesFAB: Bool) -> some View {
+  private func eventRow(_ event: PlanEvent, reservesFAB: Bool, minimumHeight: CGFloat = 52) -> some View {
     let time = event.start.flatMap { start in event.end.map { clock(start) + " – " + clock($0) } } ?? "All day"
     let detail = event.displayCategory.title + (event.notes.isEmpty ? "" : " • " + event.notes)
     let times = VStack(alignment: .leading, spacing: 4) {
@@ -546,7 +636,7 @@ struct CalendarHome: View {
       }
       .padding(.leading, 11).padding(.trailing, reservesFAB && !typeSize.isAccessibilitySize ? 43 : 9)
       .padding(.vertical, 7)
-      .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .leading)
       .contentShape(Rectangle())
       .background(card)
     }.buttonStyle(.plain)
@@ -554,10 +644,8 @@ struct CalendarHome: View {
       .accessibilityIdentifier("calendar.event")
   }
 
-  private func periodAgenda(title: String, dates: [Date]?) -> some View {
-    let shownDates = dates ?? Array(Set(filtered.lazy.filter { $0.day.hasPrefix(monthKey) }.map(\.day)))
-      .sorted().compactMap { Days.date($0) }
-    return VStack(alignment: .leading, spacing: 7) {
+  private func periodAgenda(title: String, dates: [Date]) -> some View {
+    VStack(alignment: .leading, spacing: 7) {
       HStack {
         Button { stepPeriod(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
           .accessibilityLabel("Previous period")
@@ -568,10 +656,10 @@ struct CalendarHome: View {
         Button { stepPeriod(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
           .accessibilityLabel("Next period")
       }.buttonStyle(.plain).padding(.horizontal, 13)
-      if shownDates.isEmpty {
+      if dates.isEmpty {
         agendaSection(day, entries: [], dayTitle: false)
       } else {
-        ForEach(shownDates, id: \.self) { date in
+        ForEach(dates, id: \.self) { date in
           agendaSection(date, entries: byDay[Days.key(date)] ?? [], dayTitle: true)
         }
       }
@@ -609,7 +697,10 @@ struct CalendarHome: View {
     VStack(spacing: 0) {
       separator
       Button(action: addEvent) {
-        Label("Add event for \(Days.display(day, "EEEE"))…", systemImage: "plus")
+        Label(
+          mode == .agenda ? "Add event to Agenda…" : "Add event for \(Days.display(day, "EEEE"))…",
+          systemImage: "plus"
+        )
           .font(.system(size: eventFont)).foregroundStyle(.secondary)
           .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
           .background(dark ? Color(white: 0.16) : Color.white, in: RoundedRectangle(cornerRadius: 8))
@@ -629,7 +720,7 @@ struct CalendarHome: View {
           Form {
             DatePicker("Date", selection: $jumpDay, in: Days.date("1900-01-01")!...Days.date("2100-12-31")!,
                        displayedComponents: .date)
-            Button("Go to Date") { day = jumpDay; panel = nil }
+            Button("Go to Date") { panel = nil; selectDay(jumpDay) }
           }.environment(\.calendar, Days.calendar).environment(\.timeZone, Days.utc)
             .navigationTitle("Jump to Date")
         case .search:
@@ -692,7 +783,10 @@ struct CalendarHome: View {
           Button {
             visible.insert(event.displayCategory)
             panel = nil
-            if let date = Days.date(event.day) { day = date; mode = .month }
+            if let date = Days.date(event.day) {
+              if mode != .agenda { mode = .month }
+              selectDay(date)
+            }
           } label: {
             VStack(alignment: .leading, spacing: 3) {
               Text(event.title).font(.headline)
@@ -706,6 +800,11 @@ struct CalendarHome: View {
     }
   }
 
+  private func selectDay(_ next: Date) {
+    day = next
+    if mode == .agenda { agendaScrollRequest &+= 1 }
+  }
+
   private func addEvent() { editing = EditItem(id: UUID(), existing: nil, day: day) }
   private func editEvent(_ event: PlanEvent) {
     guard let eventDate = Days.date(event.day) else { return }
@@ -713,7 +812,6 @@ struct CalendarHome: View {
   }
 
   private func stepPeriod(_ direction: Int) {
-    if mode == .agenda { day = Days.stepMonth(day, direction); return }
     let length = mode == .week ? 7 : (mode == .day ? 1 : 3)
     if let moved = Days.calendar.date(byAdding: .day, value: length * direction, to: day),
        Days.date(Days.key(moved)) != nil { day = moved }

@@ -49,9 +49,6 @@ fi
 visual="${CALENDAR_VISUAL_DIR:-$temp/visual}"
 mkdir -p "$visual"
 xcrun xcresulttool get test-results tests --path "$temp/ui.xcresult" > "$temp/ui-tree.json"
-capture_id="$(python3 "$root/scripts/ci/screen_receipt.py" ios-test-id "$temp/ui-tree.json")"
-xcrun xcresulttool export attachments --path "$temp/ui.xcresult" --test-id "$capture_id" --output-path "$temp/attachments"
-python3 "$root/scripts/ci/screen_receipt.py" ios-attachment "$temp/attachments" "$visual/ios-home.png"
 device="$(python3 - "$temp/devices.json" "$udid" <<'PY2'
 import json, sys
 devices = json.load(open(sys.argv[1]))["devices"]
@@ -59,13 +56,24 @@ print(next(d["name"] + " / " + runtime for runtime, group in devices.items()
            for d in group if d["udid"].upper() == sys.argv[2].upper()))
 PY2
 )"
-python3 "$root/scripts/ci/screen_receipt.py" receipt "$visual/ios-home.png" --platform ios --device "$device"
+export_capture() {
+  local screen="$1" capture_id png="$visual/ios-$1.png"
+  capture_id="$(python3 "$root/scripts/ci/screen_receipt.py" ios-test-id "$temp/ui-tree.json" --screen "$screen")" || return 1
+  xcrun xcresulttool export attachments --path "$temp/ui.xcresult" --test-id "$capture_id" --output-path "$temp/attachments-$screen" || return 1
+  python3 "$root/scripts/ci/screen_receipt.py" ios-attachment "$temp/attachments-$screen" "$png" --screen "$screen" || return 1
+  python3 "$root/scripts/ci/screen_receipt.py" receipt "$png" --platform ios --device "$device" --screen "$screen" || return 1
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf '%s_png_ready=true\n' "$screen" >> "$GITHUB_OUTPUT"
+  fi
+}
 
-# Artifact readiness is independent of the interaction verdict. Set the flag
-# only after the dedicated capture test passes and both deliverables validate.
-if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  printf '%s\n' 'home_png_ready=true' >> "$GITHUB_OUTPUT"
-fi
+# A passing, independently asserted image can be kept even if an unrelated
+# interaction or the other capture fails. Failed captures keep the full job red.
+capture_status=0
+for screen in home agenda; do
+  export_capture "$screen" || capture_status=1
+done
 xcrun xcresulttool get test-results summary --path "$temp/ui.xcresult" >"$temp/ui-summary.json"
 python3 "$root/scripts/ci/gate.py" ios-ui "$temp/ui-summary.json"
+if (( capture_status != 0 )); then exit "$capture_status"; fi
 exit "$ui_status"

@@ -39,6 +39,15 @@ jobs:
             ${{ runner.temp }}/calendar-visual/android-home.json
           if-no-files-found: error
           retention-days: 5
+      - name: Keep the synthetic Android Agenda capture and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-agenda-android-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/android-agenda.png
+            ${{ runner.temp }}/calendar-visual/android-agenda.json
+          if-no-files-found: error
+          retention-days: 5
   ios:
     runs-on: macos-15
     timeout-minutes: 45
@@ -60,5 +69,15 @@ jobs:
           path: |
             ${{ runner.temp }}/calendar-visual/ios-home.png
             ${{ runner.temp }}/calendar-visual/ios-home.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Keep the passing synthetic iPhone Agenda capture and receipt
+        if: ${{ !cancelled() && steps.ios_checks.outputs.agenda_png_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-agenda-ios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/calendar-visual/ios-agenda.png
+            ${{ runner.temp }}/calendar-visual/ios-agenda.json
           if-no-files-found: error
           retention-days: 5

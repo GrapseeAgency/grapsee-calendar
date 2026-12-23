@@ -48,13 +48,13 @@ class GateTests(unittest.TestCase):
                 ios(dict(sample, **change))
 
     def test_ios_ui_gate(self):
-        synth = {"result": "Passed", "passedTests": 5, "totalTestCount": 5, "failedTests": 0,
+        synth = {"result": "Passed", "passedTests": 7, "totalTestCount": 7, "failedTests": 0,
                  "skippedTests": 0, "expectedFailures": 0,
                  "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}]}
-        self.assertIn("5 UI tests passed", ios(synth, ui=True))
+        self.assertIn("7 UI tests passed", ios(synth, ui=True))
         with self.assertRaises(ValueError):
             ios(synth)
-        for change in (dict(passedTests=4, totalTestCount=4), dict(skippedTests=1),
+        for change in (dict(passedTests=6, totalTestCount=6), dict(skippedTests=1),
                        dict(devicesAndConfigurations=[{"device": {"platform": "iOS"}}])):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 ios(dict(synth, **change), ui=True)

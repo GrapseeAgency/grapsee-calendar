@@ -211,6 +211,104 @@ final class CalendarJourneyUITests: XCTestCase {
   }
 
   @MainActor
+  func testCalendarAgendaScreenshot() {
+    continueAfterFailure = false
+    let app = launchReferenceAgenda()
+    let tuesday = app.staticTexts["calendar.agenda.day.2027-01-12"]
+    let summary = app.staticTexts["calendar.agenda.count.2027-01-12"]
+    XCTAssertTrue(tuesday.waitForExistence(timeout: 8))
+    XCTAssertTrue(tuesday.label.contains("Today"))
+    XCTAssertEqual(summary.label, "4 events")
+    for (day, count) in [("13", "2 events"), ("14", "1 event"), ("15", "2 events")] {
+      let heading = app.staticTexts["calendar.agenda.day.2027-01-" + day]
+      XCTAssertTrue(heading.waitForExistence(timeout: 8))
+      XCTAssertFalse(heading.label.contains("Today"))
+      XCTAssertEqual(app.staticTexts["calendar.agenda.count.2027-01-" + day].label, count)
+    }
+    XCTAssertFalse(app.staticTexts["calendar.agenda.day.2027-01-11"].exists)
+    for title in ["Morning Review & Plan", "Prototype Walkthrough: Button States",
+                  "Midday music break", "Reading Hour: Color and Typography",
+                  "Weekly Build Review", "Afternoon Reading", "Project Welcome Session",
+                  "Planning Debrief"] {
+      XCTAssertTrue(row(title, in: app).isHittable, "Agenda must show \(title) before capture")
+    }
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    let capture = XCTAttachment(
+      data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png"
+    )
+    capture.name = "calendar-agenda-reference-ios"
+    capture.lifetime = .keepAlways
+    add(capture)
+  }
+
+  @MainActor
+  func testAgendaNavigationAndInteractions() {
+    continueAfterFailure = false
+    let app = launchReferenceAgenda()
+    let first = row("Morning Review & Plan", in: app)
+    XCTAssertTrue(first.waitForExistence(timeout: 8))
+    first.tap()
+    let editor = app.textFields["calendar.title"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Morning Review & Plan")
+    app.buttons["calendar.cancel"].tap()
+
+    let scroll = app.scrollViews.firstMatch
+    XCTAssertTrue(scroll.exists)
+    scroll.swipeUp()
+    XCTAssertTrue(app.buttons["calendar.mode.Agenda"].isHittable)
+    XCTAssertTrue(app.buttons["calendar.new"].isHittable)
+    app.buttons["calendar.today"].tap()
+    let scrolledHome = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: first)
+    XCTAssertEqual(XCTWaiter.wait(for: [scrolledHome], timeout: 8), .completed)
+
+    app.buttons["calendar.layers"].tap()
+    let personal = app.buttons["calendar.category.personal"]
+    XCTAssertTrue(personal.waitForExistence(timeout: 8))
+    XCTAssertEqual(personal.value as? String, "Shown")
+    personal.tap()
+    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Hidden"), object: personal)
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
+    app.buttons["calendar.panel.done"].tap()
+    let summary = app.staticTexts["calendar.agenda.count.2027-01-12"]
+    let filtered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "3 events"), object: summary)
+    XCTAssertEqual(XCTWaiter.wait(for: [filtered], timeout: 8), .completed)
+    XCTAssertFalse(row("Midday music break", in: app).exists)
+
+    create("New sample agenda plan", in: app)
+    XCTAssertTrue(app.buttons["calendar.mode.Agenda"].isHittable)
+    XCTAssertEqual(summary.label, "4 events")
+
+    app.buttons["calendar.mode.Month"].tap()
+    let jan13 = app.buttons["calendar.day.2027-01-13"]
+    XCTAssertTrue(jan13.waitForExistence(timeout: 8))
+    jan13.tap()
+    app.buttons["calendar.mode.Agenda"].tap()
+    XCTAssertTrue(app.staticTexts["calendar.agenda.day.2027-01-13"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["calendar.agenda.day.2027-01-12"].exists)
+    XCTAssertFalse(first.exists)
+  }
+
+  @MainActor
+  private func launchReferenceAgenda() -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = UUID().uuidString
+    app.launchEnvironment["GRAPSEE_CALENDAR_AGENDA_PREVIEW"] = "1"
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+    ]
+    app.launch()
+    let agenda = app.buttons["calendar.mode.Agenda"]
+    XCTAssertTrue(agenda.waitForExistence(timeout: 8))
+    agenda.tap()
+    let menu = app.descendants(matching: .any).matching(identifier: "calendar.month").firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    XCTAssertEqual(menu.label, "Agenda")
+    return app
+  }
+
+  @MainActor
   private func launch(_ token: UUID) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["GRAPSEE_CALENDAR_UI_FIXTURE"] = token.uuidString
