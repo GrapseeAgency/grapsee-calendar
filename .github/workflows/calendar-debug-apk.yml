@@ -1,0 +1,49 @@
+name: Calendar debug APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/calendar-debug-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Assemble and verify Calendar debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          (cd android && ./gradlew --no-daemon --console=plain :app:assembleDebug)
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          unzip -tqq "$apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          package="$("$build_tools/aapt" dump badging "$apk")"
+          grep -E "^package: name='com\.grapsee\.calendar'" <<<"$package"
+          grep -x "sdkVersion:'26'" <<<"$package"
+          signature="$("$build_tools/apksigner" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$signature"
+          grep -E '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' <<<"$signature"
+          mkdir -p "$RUNNER_TEMP/calendar-debug"
+          out="$RUNNER_TEMP/calendar-debug/Grapsee-Calendar-debug-${GITHUB_SHA}.apk"
+          cp "$apk" "$out"
+          sha256sum "$out"
+          wc -c "$out"
+      - name: Keep only the verified debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Grapsee-Calendar-debug-${{ github.sha }}
+          path: ${{ runner.temp }}/calendar-debug/Grapsee-Calendar-debug-${{ github.sha }}.apk
+          if-no-files-found: error
+          retention-days: 5
